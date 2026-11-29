@@ -32,7 +32,7 @@ pub(super) fn parse_markdown_inlines(
     resources: &mut Vec<ResourceReference>,
 ) -> Vec<Inline> {
     let mut events = Parser::new_ext(input, markdown_options()).peekable();
-    let blocks = parse_blocks(&mut events, None, resources);
+    let blocks = parse_blocks(&mut events, None, resources, None);
     let mut inlines = Vec::new();
     for block in blocks {
         match block {
