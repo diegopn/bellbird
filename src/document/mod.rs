@@ -1,5 +1,6 @@
 pub use crate::latex::{
-    LatexTemplate, escape_latex, render_latex, used_safe_fallback, validate_generated_latex,
+    LatexTemplate, RenderedLatex, escape_latex, render_latex, render_latex_with_report,
+    used_safe_fallback, validate_generated_latex,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

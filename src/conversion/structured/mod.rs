@@ -4,7 +4,7 @@ use crate::error::BellbirdError;
 #[cfg(test)]
 use crate::document::{Block, ResourceReference};
 
-use super::plain_text::extract_explicit_metadata;
+use super::plain_text::extract_explicit_metadata_for_structured_document;
 
 mod inline;
 mod lists;
@@ -46,6 +46,6 @@ fn convert_docling_document(document: &docling::DoclingDocument) -> Document {
         &mut converted.resources,
         &mut converted.has_simplified_content,
     );
-    extract_explicit_metadata(&mut converted);
+    extract_explicit_metadata_for_structured_document(&mut converted);
     converted
 }

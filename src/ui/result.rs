@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::fmt::Write as _;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -194,22 +195,61 @@ pub(super) fn selected_template_from_index(index: u32) -> LatexTemplate {
 
 pub(super) fn line_number_text(content: &str) -> String {
     let count = content.lines().count().max(1);
-    (1..=count)
-        .map(|line| line.to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
+    let capacity = number_character_count(count).saturating_add(count.saturating_sub(1));
+    let mut output = String::with_capacity(capacity);
+    for line in 1..=count {
+        if line > 1 {
+            output.push('\n');
+        }
+        write!(output, "{line}").expect("writing to a String cannot fail");
+    }
+    output
 }
 
 pub(super) fn line_number_text_for_wrapped_rows(wrapped_rows: &[usize]) -> String {
-    let mut rows = Vec::new();
-    for (index, visual_rows) in wrapped_rows.iter().enumerate() {
-        rows.push((index + 1).to_string());
-        rows.extend(std::iter::repeat_n(
-            String::new(),
-            visual_rows.saturating_sub(1),
-        ));
+    if wrapped_rows.is_empty() {
+        return String::new();
     }
-    rows.join("\n")
+    let total_rows = wrapped_rows
+        .iter()
+        .fold(0usize, |total, rows| total.saturating_add((*rows).max(1)));
+    let capacity =
+        number_character_count(wrapped_rows.len()).saturating_add(total_rows.saturating_sub(1));
+    let mut output = String::with_capacity(capacity);
+    let mut first = true;
+    for (index, visual_rows) in wrapped_rows.iter().enumerate() {
+        for row in 0..(*visual_rows).max(1) {
+            if !first {
+                output.push('\n');
+            }
+            if row == 0 {
+                write!(output, "{}", index + 1).expect("writing to a String cannot fail");
+            }
+            first = false;
+        }
+    }
+    output
+}
+
+fn number_character_count(count: usize) -> usize {
+    let mut total = 0usize;
+    let mut first = 1usize;
+    let mut digits = 1usize;
+    while first <= count {
+        let last = first
+            .checked_mul(10)
+            .map(|next| next - 1)
+            .unwrap_or(usize::MAX)
+            .min(count);
+        let numbers = last - first + 1;
+        total = total.saturating_add(numbers.saturating_mul(digits));
+        if last == count {
+            break;
+        }
+        first = last + 1;
+        digits += 1;
+    }
+    total
 }
 
 fn update_line_number_gutter(view: &gtk::TextView, gutter: &gtk::TextBuffer) {

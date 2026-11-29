@@ -17,23 +17,48 @@ use metadata::{render_abstract, render_keywords, render_title_and_authors, templ
 use packages::inspect_block;
 use references::{collect_citation_keys, is_external_url, render_references};
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct RenderedLatex {
+    pub output: String,
+    pub validation_issue: Option<String>,
+    pub used_safe_fallback: bool,
+}
+
 pub fn render_latex(document: &Document, template: LatexTemplate) -> String {
+    render_latex_with_report(document, template).output
+}
+
+pub fn render_latex_with_report(document: &Document, template: LatexTemplate) -> RenderedLatex {
     let output = render_latex_template(document, template);
     if validate_generated_latex(&output).is_ok() {
-        return output;
+        return RenderedLatex {
+            output,
+            validation_issue: None,
+            used_safe_fallback: false,
+        };
     }
 
     let mut safe_document = document.clone();
     replace_math_with_text(&mut safe_document.blocks);
     let output = render_latex_template(&safe_document, template);
     if validate_generated_latex(&output).is_ok() {
-        return output;
+        return RenderedLatex {
+            output,
+            validation_issue: None,
+            used_safe_fallback: false,
+        };
     }
 
-    format!(
+    let output = format!(
         "{SAFE_FALLBACK_NOTICE}\n{}",
         render_minimal_safe_latex(&safe_document)
-    )
+    );
+    let validation_issue = validate_generated_latex(&output).err();
+    RenderedLatex {
+        output,
+        validation_issue,
+        used_safe_fallback: true,
+    }
 }
 
 pub fn used_safe_fallback(latex: &str) -> bool {
@@ -109,13 +134,72 @@ fn render_latex_template(document: &Document, template: LatexTemplate) -> String
         &mut references,
     );
 
-    template_source(template)
+    let template = template_source(template)
         .replace("{{PACKAGES}}", &package_output)
         .replace("{{TITLE_AUTHOR}}", &title_author)
         .replace("{{ABSTRACT}}", &abstract_output)
-        .replace("{{KEYWORDS}}", &keywords)
-        .replace("{{BODY}}", &body)
-        .replace("{{REFERENCES}}", &references)
+        .replace("{{KEYWORDS}}", &keywords);
+    assemble_template_with_body_and_references(&template, &body, &references)
+}
+
+fn assemble_template_with_body_and_references(
+    template: &str,
+    body: &str,
+    references: &str,
+) -> String {
+    const BODY_MARKER: &str = "{{BODY}}";
+    const REFERENCES_MARKER: &str = "{{REFERENCES}}";
+
+    let body_markers = template.matches(BODY_MARKER).count();
+    let reference_markers = template
+        .matches(REFERENCES_MARKER)
+        .count()
+        .saturating_add(body_markers.saturating_mul(body.matches(REFERENCES_MARKER).count()));
+    let capacity = template
+        .len()
+        .saturating_sub(body_markers.saturating_mul(BODY_MARKER.len()))
+        .saturating_add(body_markers.saturating_mul(body.len()))
+        .saturating_sub(reference_markers.saturating_mul(REFERENCES_MARKER.len()))
+        .saturating_add(reference_markers.saturating_mul(references.len()));
+    let mut output = String::with_capacity(capacity);
+    let mut remaining = template;
+
+    loop {
+        let body_index = remaining.find(BODY_MARKER);
+        let references_index = remaining.find(REFERENCES_MARKER);
+        let (index, marker) = match (body_index, references_index) {
+            (None, None) => {
+                output.push_str(remaining);
+                break;
+            }
+            (Some(index), None) => (index, BODY_MARKER),
+            (None, Some(index)) => (index, REFERENCES_MARKER),
+            (Some(body_index), Some(references_index)) if body_index < references_index => {
+                (body_index, BODY_MARKER)
+            }
+            (Some(_), Some(references_index)) => (references_index, REFERENCES_MARKER),
+        };
+
+        output.push_str(&remaining[..index]);
+        if marker == BODY_MARKER {
+            append_with_references(&mut output, body, references);
+        } else {
+            output.push_str(references);
+        }
+        remaining = &remaining[index + marker.len()..];
+    }
+    output
+}
+
+fn append_with_references(output: &mut String, body: &str, references: &str) {
+    const REFERENCES_MARKER: &str = "{{REFERENCES}}";
+    let mut remaining = body;
+    while let Some(index) = remaining.find(REFERENCES_MARKER) {
+        output.push_str(&remaining[..index]);
+        output.push_str(references);
+        remaining = &remaining[index + REFERENCES_MARKER.len()..];
+    }
+    output.push_str(remaining);
 }
 
 #[cfg(test)]
@@ -155,5 +239,69 @@ mod tests {
         let validation = validate_generated_latex(&latex);
 
         assert!(validation.is_ok(), "{validation:?}\n{latex}");
+    }
+
+    #[test]
+    fn body_and_reference_markers_keep_the_existing_replacement_order() {
+        let output = assemble_template_with_body_and_references(
+            "before {{BODY}} between {{REFERENCES}} after",
+            "code {{REFERENCES}} and literal {{BODY}}",
+            "refs {{BODY}} and marker {{REFERENCES}}",
+        );
+
+        assert_eq!(
+            output,
+            "before code refs {{BODY}} and marker {{REFERENCES}} and literal {{BODY}} between refs {{BODY}} and marker {{REFERENCES}} after"
+        );
+    }
+
+    #[test]
+    fn body_reference_assembly_matches_sequential_replacements() {
+        let cases = [
+            ("{{BODY}}{{REFERENCES}}", "", ""),
+            (
+                "{{REFERENCES}} and {{BODY}}",
+                "{{REFERENCES}}/{{BODY}}",
+                "{{BODY}}/{{REFERENCES}}",
+            ),
+            (
+                "{{BODY}}/{{BODY}}/{{REFERENCES}}",
+                "body {{REFERENCES}}",
+                "",
+            ),
+            ("no markers", "unused body", "unused references"),
+        ];
+
+        for (template, body, references) in cases {
+            let expected = template
+                .replace("{{BODY}}", body)
+                .replace("{{REFERENCES}}", references);
+            assert_eq!(
+                assemble_template_with_body_and_references(template, body, references),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn render_report_matches_validation_and_fallback_status_for_all_templates() {
+        let document = Document {
+            blocks: vec![Block::Paragraph(vec![Inline::Math("x}".into())])],
+            ..Document::default()
+        };
+
+        for template in LatexTemplate::EXPORT_OPTIONS {
+            let report = render_latex_with_report(&document, template);
+
+            assert_eq!(report.output, render_latex(&document, template));
+            assert_eq!(
+                report.validation_issue,
+                validate_generated_latex(&report.output).err()
+            );
+            assert_eq!(
+                report.used_safe_fallback,
+                used_safe_fallback(&report.output)
+            );
+        }
     }
 }

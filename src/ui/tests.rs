@@ -69,3 +69,18 @@ fn line_numbers_follow_source_lines_without_changing_the_source() {
     assert_eq!(line_number_text(""), "1");
     assert_eq!(line_number_text_for_wrapped_rows(&[1, 3, 1]), "1\n2\n\n\n3");
 }
+
+#[test]
+fn line_numbers_keep_multi_digit_lines_and_wrapped_rows() {
+    let content = (0..12).map(|_| "line").collect::<Vec<_>>().join("\n");
+    let expected = (1..=12)
+        .map(|line| line.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    assert_eq!(line_number_text(&content), expected);
+    assert_eq!(
+        line_number_text_for_wrapped_rows(&[0, 12]),
+        format!("1\n2{}", "\n".repeat(11))
+    );
+}

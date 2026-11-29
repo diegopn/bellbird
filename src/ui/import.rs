@@ -4,9 +4,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use bellbird::conversion::{self, ImportedFile, ImportedSource, SUPPORTED_EXTENSIONS};
-use bellbird::document::{
-    LatexTemplate, render_latex, used_safe_fallback, validate_generated_latex,
-};
+use bellbird::document::{LatexTemplate, render_latex_with_report};
 use bellbird::i18n::tr;
 use gtk::{gio, glib};
 
@@ -185,17 +183,13 @@ pub(super) fn render_imported(imported: &ImportedFile, template: LatexTemplate) 
     let (output, safe_fallback_used, simplified_conversion, validation_issue) =
         match &imported.source {
             ImportedSource::Document(document) => {
-                let output = render_latex(document, template);
-                let safe_fallback_used = used_safe_fallback(&output);
+                let report = render_latex_with_report(document, template);
                 let simplified_conversion = document.has_simplified_content;
-                let validation_issue = validate_generated_latex(&output)
-                    .err()
-                    .map(|issue| issue.to_string());
                 (
-                    output,
-                    safe_fallback_used,
+                    report.output,
+                    report.used_safe_fallback,
                     simplified_conversion,
-                    validation_issue,
+                    report.validation_issue,
                 )
             }
             ImportedSource::ExistingLatex(source) => (source.clone(), false, false, None),
