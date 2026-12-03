@@ -25,11 +25,13 @@ Bellbird converts documents to structured LaTeX locally. It prepares the source 
 
 ## At a glance
 
-| Input | Templates | Result |
-| --- | --- | --- |
-| `.doc`, `.docx`, `.epub`, `.htm`, `.html`, `.markdown`, `.md`, `.odt`, `.org`, `.rst`, `.tex`, `.txt` | ABNT, IEEE, ACM, Elsevier, Springer Nature | One editable `.tex` file, ready to copy or export |
+- Imports 12 document formats, including Word, OpenDocument, EPUB, Markdown, HTML, and plain text.
+- Applies five academic templates: ABNT, IEEE, ACM, Elsevier, and Springer Nature.
+- Processes files locally without requiring an account or internet connection.
+- Exports one editable `.tex` file for continued work in a LaTeX editor.
+- Uses source author information and keeps image descriptions as text when available.
 
-Bellbird uses author information from the source when available. It does not compile PDFs or export separate image or bibliography files; image descriptions are kept as text when available.
+Bellbird does not compile PDFs or export separate image or bibliography files.
 
 ## Linux downloads
 
