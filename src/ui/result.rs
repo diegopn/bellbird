@@ -1,15 +1,11 @@
-use std::cell::Cell;
+#[cfg(test)]
 use std::fmt::Write as _;
-use std::rc::Rc;
-use std::time::Duration;
 
+use super::state::Views;
 use adw::prelude::*;
 use bellbird::conversion::ImportedSource;
 use bellbird::document::LatexTemplate;
 use bellbird::i18n::tr;
-use gtk::glib;
-
-use super::state::Views;
 
 pub(super) struct ResultWidgets {
     pub(super) file_name: gtk::Label,
@@ -18,7 +14,6 @@ pub(super) struct ResultWidgets {
     pub(super) status: gtk::Label,
     pub(super) resource_notice: gtk::Label,
     pub(super) code_buffer: gtk::TextBuffer,
-    pub(super) line_number_buffer: gtk::TextBuffer,
     pub(super) copy_button: gtk::Button,
     pub(super) export_button: gtk::Button,
 }
@@ -63,7 +58,6 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
     page.append(&resource_notice);
 
     let code_buffer = gtk::TextBuffer::new(None);
-    let line_number_buffer = gtk::TextBuffer::new(None);
     let code_view = gtk::TextView::new();
     code_view.set_buffer(Some(&code_buffer));
     code_view.set_editable(false);
@@ -83,62 +77,48 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
         gtk::accessible::Property::Label(&output_accessible),
         gtk::accessible::Property::ReadOnly(true),
     ]);
-    let line_number_view = gtk::TextView::new();
-    line_number_view.set_buffer(Some(&line_number_buffer));
-    line_number_view.set_editable(false);
-    line_number_view.set_cursor_visible(false);
-    line_number_view.set_monospace(true);
-    line_number_view.set_wrap_mode(gtk::WrapMode::None);
-    line_number_view.set_size_request(52, -1);
-    line_number_view.set_hexpand(false);
-    line_number_view.set_vexpand(true);
-    line_number_view.set_justification(gtk::Justification::Right);
-    line_number_view.set_left_margin(12);
-    line_number_view.set_right_margin(10);
-    line_number_view.set_top_margin(15);
-    line_number_view.set_bottom_margin(15);
-    line_number_view.set_can_focus(false);
-    line_number_view.add_css_class("line-number-gutter");
+    let line_number_gutter = gtk::DrawingArea::new();
+    line_number_gutter.set_content_width(74);
+    line_number_gutter.set_hexpand(false);
+    line_number_gutter.set_vexpand(true);
+    line_number_gutter.add_css_class("line-number-gutter");
     let line_numbers_accessible = tr("Line numbers");
-    line_number_view.update_property(&[
+    line_number_gutter.update_property(&[
         gtk::accessible::Property::Label(&line_numbers_accessible),
         gtk::accessible::Property::ReadOnly(true),
     ]);
     let editor = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     editor.set_hexpand(true);
     editor.set_vexpand(true);
-    editor.append(&line_number_view);
-    editor.append(&code_view);
     let scroller = gtk::ScrolledWindow::new();
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
     scroller.set_hexpand(true);
     scroller.set_vexpand(true);
-    scroller.set_child(Some(&editor));
+    scroller.set_child(Some(&code_view));
+    editor.append(&line_number_gutter);
+    editor.append(&scroller);
+
+    let view_for_gutter = code_view.clone();
+    line_number_gutter.set_draw_func(move |gutter, context, width, _height| {
+        draw_line_numbers(gutter, context, width, &view_for_gutter);
+    });
+    let gutter_for_buffer_change = line_number_gutter.clone();
+    code_buffer.connect_changed(move |_| gutter_for_buffer_change.queue_draw());
+    let gutter_for_scroll = line_number_gutter.clone();
+    scroller
+        .vadjustment()
+        .connect_value_changed(move |_| gutter_for_scroll.queue_draw());
+    let gutter_for_resize = line_number_gutter.clone();
+    code_view.connect_notify_local(Some("width"), move |_, _| {
+        gutter_for_resize.queue_draw();
+    });
+
     let output_frame = gtk::Frame::new(None);
     output_frame.add_css_class("latex-output-frame");
-    output_frame.set_child(Some(&scroller));
+    output_frame.set_child(Some(&editor));
     output_frame.set_hexpand(true);
     output_frame.set_vexpand(true);
     page.append(&output_frame);
-
-    let view_for_buffer_change = code_view.clone();
-    let gutter_for_buffer_change = line_number_buffer.clone();
-    code_buffer.connect_changed(move |_| {
-        let view = view_for_buffer_change.clone();
-        let gutter = gutter_for_buffer_change.clone();
-        glib::idle_add_local_once(move || update_line_number_gutter(&view, &gutter));
-    });
-    let view_for_resize = code_view.clone();
-    let gutter_for_resize = line_number_buffer.clone();
-    let last_width = Rc::new(Cell::new(0));
-    let last_width_for_resize = last_width.clone();
-    glib::timeout_add_local(Duration::from_millis(250), move || {
-        let width = view_for_resize.width();
-        if width > 0 && width != last_width_for_resize.replace(width) {
-            update_line_number_gutter(&view_for_resize, &gutter_for_resize);
-        }
-        glib::ControlFlow::Continue
-    });
 
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     footer.set_halign(gtk::Align::End);
@@ -160,7 +140,6 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
             status,
             resource_notice,
             code_buffer,
-            line_number_buffer,
             copy_button,
             export_button,
         },
@@ -193,6 +172,7 @@ pub(super) fn selected_template_from_index(index: u32) -> LatexTemplate {
         .unwrap_or(LatexTemplate::Abnt)
 }
 
+#[cfg(test)]
 pub(super) fn line_number_text(content: &str) -> String {
     let count = content.lines().count().max(1);
     let capacity = number_character_count(count).saturating_add(count.saturating_sub(1));
@@ -206,6 +186,7 @@ pub(super) fn line_number_text(content: &str) -> String {
     output
 }
 
+#[cfg(test)]
 pub(super) fn line_number_text_for_wrapped_rows(wrapped_rows: &[usize]) -> String {
     if wrapped_rows.is_empty() {
         return String::new();
@@ -231,6 +212,7 @@ pub(super) fn line_number_text_for_wrapped_rows(wrapped_rows: &[usize]) -> Strin
     output
 }
 
+#[cfg(test)]
 fn number_character_count(count: usize) -> usize {
     let mut total = 0usize;
     let mut first = 1usize;
@@ -252,28 +234,66 @@ fn number_character_count(count: usize) -> usize {
     total
 }
 
-fn update_line_number_gutter(view: &gtk::TextView, gutter: &gtk::TextBuffer) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct VisibleLineNumber {
+    pub(super) number: usize,
+    pub(super) y: i32,
+    pub(super) height: i32,
+}
+
+pub(super) fn visible_line_numbers(view: &gtk::TextView) -> Vec<VisibleLineNumber> {
     let buffer = view.buffer();
-    let mut heights = Vec::new();
-    for line in 0..buffer.line_count() {
-        if let Some(iter) = buffer.iter_at_line(line) {
-            let (_, height) = view.line_yrange(&iter);
-            heights.push(height.max(1));
-        }
-    }
-    if heights.is_empty() {
-        gutter.set_text("1");
-        return;
+    let visible = view.visible_rect();
+    if visible.height() <= 0 {
+        return Vec::new();
     }
 
-    let line_height = *heights.iter().min().unwrap_or(&1);
-    let wrapped_rows = heights
-        .iter()
-        .map(|height| ((*height + line_height - 1) / line_height).max(1) as usize)
-        .collect::<Vec<_>>();
-    let text = line_number_text_for_wrapped_rows(&wrapped_rows);
-    if gutter.text(&gutter.start_iter(), &gutter.end_iter(), false) != text {
-        gutter.set_text(&text);
+    let visible_bottom = visible.y() + visible.height();
+    let (first_visible, _) = view.line_at_y(visible.y());
+    let mut line = first_visible.line();
+    let line_count = buffer.line_count();
+    let mut numbers = Vec::new();
+    while line < line_count {
+        let Some(mut iter) = buffer.iter_at_line(line) else {
+            break;
+        };
+        iter.set_line_offset(0);
+        let location = view.iter_location(&iter);
+        if location.y() >= visible_bottom {
+            break;
+        }
+        if location.y() >= visible.y() && location.height() > 0 {
+            numbers.push(VisibleLineNumber {
+                number: line as usize + 1,
+                y: location.y() - visible.y(),
+                height: location.height(),
+            });
+        }
+        line += 1;
+    }
+    numbers
+}
+
+fn draw_line_numbers(
+    gutter: &gtk::DrawingArea,
+    context: &gtk::cairo::Context,
+    width: i32,
+    view: &gtk::TextView,
+) {
+    for visible_line in visible_line_numbers(view) {
+        let text = visible_line.number.to_string();
+        let layout = gutter.create_pango_layout(Some(&text));
+        let (text_width, text_height) = layout.pixel_size();
+        let x = (width - 10 - text_width).max(0);
+        let y = visible_line.y + (visible_line.height - text_height).max(0) / 2;
+        #[allow(deprecated)]
+        gtk::render_layout(
+            &gutter.style_context(),
+            context,
+            f64::from(x),
+            f64::from(y),
+            &layout,
+        );
     }
 }
 

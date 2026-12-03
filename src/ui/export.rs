@@ -113,3 +113,33 @@ fn save_without_overwriting(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
+
+    #[test]
+    fn export_uses_an_available_name_without_overwriting_existing_output() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock should be after Unix epoch")
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("bellbird-export-test-{unique}"));
+        fs::create_dir(&directory).expect("create isolated export directory");
+        let requested = Path::new("report.tex");
+        let original_path = directory.join(requested);
+        fs::write(&original_path, b"keep original").expect("write existing output");
+
+        save_without_overwriting(&directory, requested, b"new output")
+            .expect("export should select a free filename");
+
+        assert_eq!(fs::read(&original_path).unwrap(), b"keep original");
+        assert_eq!(
+            fs::read(directory.join("report (1).tex")).unwrap(),
+            b"new output"
+        );
+        fs::remove_dir_all(directory).expect("remove isolated export directory");
+    }
+}

@@ -12,6 +12,15 @@ use super::result;
 use super::state::{UiState, Views};
 
 pub(super) fn build_window(application: &adw::Application) {
+    let _ = build_window_internal(application);
+}
+
+#[cfg(test)]
+pub(super) fn build_window_for_test(application: &adw::Application) -> Views {
+    build_window_internal(application)
+}
+
+fn build_window_internal(application: &adw::Application) -> Views {
     install_styles();
 
     let window = adw::ApplicationWindow::builder()
@@ -63,7 +72,6 @@ pub(super) fn build_window(application: &adw::Application) {
         status: result.status.downgrade(),
         resource_notice: result.resource_notice.downgrade(),
         code_buffer: result.code_buffer.downgrade(),
-        line_number_buffer: result.line_number_buffer.downgrade(),
         copy_button: result.copy_button.downgrade(),
         export_button: result.export_button.downgrade(),
         state,
@@ -114,6 +122,7 @@ pub(super) fn build_window(application: &adw::Application) {
         .connect_clicked(move |_| export::export_latex_with_chooser(&export_views));
 
     window.present();
+    views
 }
 
 fn install_styles() {

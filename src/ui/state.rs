@@ -18,7 +18,6 @@ pub(super) struct Views {
     pub(super) status: glib::WeakRef<gtk::Label>,
     pub(super) resource_notice: glib::WeakRef<gtk::Label>,
     pub(super) code_buffer: glib::WeakRef<gtk::TextBuffer>,
-    pub(super) line_number_buffer: glib::WeakRef<gtk::TextBuffer>,
     pub(super) copy_button: glib::WeakRef<gtk::Button>,
     pub(super) export_button: glib::WeakRef<gtk::Button>,
     pub(super) state: Rc<RefCell<UiState>>,

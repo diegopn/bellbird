@@ -83,9 +83,6 @@ pub(super) fn begin_import(path: std::path::PathBuf, views: &Views) {
     if let Some(buffer) = views.code_buffer.upgrade() {
         buffer.set_text("");
     }
-    if let Some(buffer) = views.line_number_buffer.upgrade() {
-        buffer.set_text("");
-    }
     if let Some(status) = views.status.upgrade() {
         status.set_text(&tr("Processing document…"));
     }
@@ -213,9 +210,6 @@ pub(super) fn display_imported(views: &Views, rendered: &RenderedImport) {
     }
     if let Some(buffer) = views.code_buffer.upgrade() {
         buffer.set_text(&rendered.output);
-    }
-    if let Some(buffer) = views.line_number_buffer.upgrade() {
-        buffer.set_text(&result::line_number_text(&rendered.output));
     }
     if let Some(copy_button) = views.copy_button.upgrade() {
         copy_button.set_sensitive(true);

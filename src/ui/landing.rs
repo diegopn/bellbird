@@ -59,17 +59,26 @@ pub(super) fn build_landing(views: &Views) -> gtk::Widget {
         let Ok(file) = value.get::<gio::File>() else {
             return false;
         };
-        let Some(path) = file.path() else {
-            result::show_toast(
-                &drop_views,
-                &tr("The selected file is not available as a local path."),
-            );
-            return false;
-        };
-        import::begin_import(path, &drop_views);
-        true
+        handle_file_drop(&file, &drop_views)
     });
     drop_area.add_controller(target);
 
     page.upcast()
+}
+
+fn handle_file_drop(file: &gio::File, views: &Views) -> bool {
+    let Some(path) = file.path() else {
+        result::show_toast(
+            views,
+            &tr("The selected file is not available as a local path."),
+        );
+        return false;
+    };
+    import::begin_import(path, views);
+    true
+}
+
+#[cfg(test)]
+pub(super) fn handle_file_drop_for_test(path: &std::path::Path, views: &Views) -> bool {
+    handle_file_drop(&gio::File::for_path(path), views)
 }
