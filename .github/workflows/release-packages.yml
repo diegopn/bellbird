@@ -2,7 +2,7 @@ name: Desktop packages
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
   release:
     types: [published]
   workflow_dispatch:
@@ -29,7 +29,7 @@ jobs:
       - id: version
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
-          PUBLISH_PACKAGES: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[publish-packages]') }}
+          PUBLISH_PACKAGES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-packages]') }}
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
@@ -269,16 +269,40 @@ jobs:
           brew install libadwaita gettext pkgconf dylibbundler adwaita-icon-theme
           echo "PKG_CONFIG_PATH=$(brew --prefix gettext)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
           echo "LIBRARY_PATH=$(brew --prefix gettext)/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-      - name: Build and package
+      - name: Build application
+        timeout-minutes: 30
+        run: cargo build --locked --release
+      - name: Package application
+        timeout-minutes: 20
+        run: bash scripts/package-macos.sh "$RUNNER_TEMP/Bellbird.app"
+      - name: Create disk image
+        timeout-minutes: 10
         run: |
-          cargo build --locked --release
-          bash scripts/package-macos.sh "$RUNNER_TEMP/Bellbird.app"
           mkdir -p "$RUNNER_TEMP/dmg"
           mv "$RUNNER_TEMP/Bellbird.app" "$RUNNER_TEMP/dmg/"
           ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
           codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Bellbird.app"
           hdiutil create -volname Bellbird -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
           hdiutil verify "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
+      - name: Verify application from disk image
+        timeout-minutes: 5
+        run: |
+          mount="$RUNNER_TEMP/bellbird-mount"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Bellbird.app"
+          codesign --verify --deep --strict "$app"
+          file "$app/Contents/MacOS/bellbird" | grep arm64
+          "$app/Contents/MacOS/bellbird" > "$RUNNER_TEMP/bellbird-startup.log" 2>&1 &
+          pid=$!
+          sleep 15
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/bellbird-startup.log"
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" || true
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-macos-arm64
