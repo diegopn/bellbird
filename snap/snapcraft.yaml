@@ -21,6 +21,8 @@ parts:
   bellbird:
     plugin: rust
     rust-channel: '1.92.0'
+    build-snaps:
+      - rustup/latest/stable
     source: .
     build-packages:
       - gettext
