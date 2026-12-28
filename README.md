@@ -33,14 +33,26 @@ Bellbird converts documents to structured LaTeX locally. It prepares the source 
 
 Bellbird does not compile PDFs or export separate image or bibliography files.
 
-## Linux downloads
+## Downloads
 
-New tagged releases provide a Flatpak bundle for each supported Linux architecture. Choose the file matching your system:
+Tagged releases include packages for the following systems and architectures.
 
-- `x86_64` for 64-bit Intel or AMD processors.
-- `aarch64` for 64-bit ARM processors.
+| System | Packages | Architectures |
+| --- | --- | --- |
+| Linux | Flatpak, Snap, RPM, DEB, AppImage | x86_64 and ARM64 |
+| Windows | EXE installer | x64 and ARM64 |
+| macOS | DMG | Apple Silicon |
 
-Install the downloaded `.flatpak` file with your software manager or run `flatpak install --user ./FILE.flatpak`.
+Download the matching file from the [latest release](https://github.com/diegopn/bellbird/releases/latest).
+
+- Install Flatpak with `flatpak install --user ./FILE.flatpak`.
+- Install DEB with `sudo apt install ./FILE.deb` or RPM with `sudo dnf install ./FILE.rpm`.
+- Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
+- Make the AppImage executable with `chmod +x FILE.AppImage`, then open it.
+- On Windows, download and run the EXE installer for your architecture.
+- On macOS, open the DMG and drag Bellbird into Applications. The app uses an ad hoc signature and has no notarization.
+
+The Desktop packages workflow builds on pushes to `develop` and on manual runs. Publishing a release attaches the packages to that release. The release tag must match the Cargo version, for example `v0.5.0`. To refresh an existing release from `develop`, run the Desktop packages workflow manually with its tag. A push whose final commit message contains `[publish-packages]` also refreshes the matching release.
 
 ## Screenshots
 

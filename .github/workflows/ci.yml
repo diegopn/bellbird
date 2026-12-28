@@ -3,6 +3,7 @@ name: Rust checks
 on:
   push:
   pull_request:
+  workflow_call:
 
 jobs:
   checks:
@@ -11,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
-        run: dnf install -y cargo rustfmt clippy gtk4-devel libadwaita-devel gettext
+        run: dnf install -y cargo rustfmt clippy gtk4-devel libadwaita-devel gettext dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check PO catalogs
@@ -24,3 +25,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Run tests
         run: cargo test
+      - name: Run display tests
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" dbus-run-session -- cargo test --locked -- --ignored
