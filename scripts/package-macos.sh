@@ -18,7 +18,7 @@ if test -d "$prefix/share/glib-2.0/schemas"; then
   cp -a "$prefix/share/glib-2.0" "$resources/share/"
 fi
 mkdir -p "$resources/lib/gdk-pixbuf-2.0/2.10.0"
-cp -a "$prefix/lib/gdk-pixbuf-2.0/2.10.0/loaders" "$resources/lib/gdk-pixbuf-2.0/2.10.0/"
+cp -RL "$prefix/lib/gdk-pixbuf-2.0/2.10.0/loaders" "$resources/lib/gdk-pixbuf-2.0/2.10.0/"
 loaders=()
 for loader in "$resources"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so; do
   loaders+=(-x "$loader")
