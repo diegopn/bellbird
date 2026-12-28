@@ -19,12 +19,12 @@ apps:
 
 parts:
   bellbird:
-    plugin: rust
-    rust-channel: '1.92.0'
-    build-snaps:
-      - rustup/latest/stable
+    plugin: nil
     source: .
     build-packages:
+      - curl
+      - gcc
+      - libc6-dev
       - gettext
       - pkg-config
       - libgtk-4-dev
@@ -33,6 +33,12 @@ parts:
       craftctl default
       craftctl set version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
     override-build: |
+      export RUSTUP_HOME="$CRAFT_PART_BUILD/.rustup"
+      export CARGO_HOME="$CRAFT_PART_BUILD/.cargo"
+      curl -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o rustup-init
+      chmod +x rustup-init
+      ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.92.0
+      export PATH="$CARGO_HOME/bin:$PATH"
       export BELLBIRD_LOCALE_DIR="$CRAFT_PART_BUILD/target/package-locale"
       cargo build --locked --release
       bash scripts/install-linux.sh "$CRAFT_PART_INSTALL" "$BELLBIRD_LOCALE_DIR"
