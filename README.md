@@ -39,20 +39,20 @@ Tagged releases include packages for the following systems and architectures.
 
 | System | Packages | Architectures |
 | --- | --- | --- |
-| Linux | Flatpak, Snap, RPM, DEB, AppImage | x86_64 and ARM64 |
+| Linux | Snap, RPM, DEB | x86_64 and ARM64 |
 | Windows | EXE installer | x64 and ARM64 |
-| macOS | DMG | Apple Silicon |
 
 Download the matching file from the [latest release](https://github.com/diegopn/bellbird/releases/latest).
 
-- Install Flatpak with `flatpak install --user ./FILE.flatpak`.
 - Install DEB with `sudo apt install ./FILE.deb` or RPM with `sudo dnf install ./FILE.rpm`.
 - Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
-- Make the AppImage executable with `chmod +x FILE.AppImage`, then open it.
 - On Windows, download and run the EXE installer for your architecture.
-- On macOS, open the DMG and drag Bellbird into Applications. The app uses an ad hoc signature and has no notarization.
 
-The Desktop packages workflow builds on pushes to `develop` and on manual runs. Publishing a release attaches the packages to that release. The release tag must match the Cargo version, for example `v0.6.0`. To refresh an existing release from `develop`, run the Desktop packages workflow manually with its tag. A push whose final commit message contains `[publish-packages]` also refreshes the matching release.
+The Desktop packages workflow builds on pushes and manual runs. To publish a
+release, create a draft with a tag matching the Cargo version, then run the
+workflow with that tag and enable publishing. It attaches the verified packages
+and publishes the draft after all builds pass. See [store packaging](packaging/README.md)
+for FlatPark and Snap Store steps.
 
 ## Screenshots
 

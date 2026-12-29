@@ -89,7 +89,8 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="0.6.0" date="2026-12-29" type="development">
+    <release version="0.6.0" date="2026-12-29" type="stable">
+      <url type="details">https://github.com/diegopn/bellbird/releases/tag/v0.6.0</url>
       <description>
         <p>Updates application descriptions and store metadata, with matching screenshots and clearer information about supported formats and export limits.</p>
       </description>

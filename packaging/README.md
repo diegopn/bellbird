@@ -64,8 +64,8 @@ screenshots separately from the project manifest.
 
 ## Release checklist
 
-Before publishing 0.6.0, update the AppStream release entry from development to
-stable, set its release date and add its release URL. Run the project checks
-and verify both architectures' packages. Generate the final FlatPark entry from
-the published Debian assets. Store submissions and channel releases remain
-manual.
+Create a draft release with the matching Cargo version and run Desktop packages
+with the release tag and publishing enabled. The workflow attaches RPM, DEB,
+Snap and Windows installers for both architectures, then publishes the draft
+after the checks pass. Generate the final FlatPark entry from the published
+Debian assets. Store submissions and channel releases remain manual.
