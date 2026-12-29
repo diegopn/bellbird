@@ -60,6 +60,15 @@ for image in component.findall("./screenshots/screenshot/image"):
     data = (root / "data/screenshots" / name).read_bytes()
     width, height = struct.unpack(">II", data[16:24])
     checks[f"{name} dimensions"] = (width, height) == (int(image.get("width")), int(image.get("height")))
+banner = (root / "data/store/bellbird-featured-banner.png").read_bytes()
+banner_width, banner_height = struct.unpack(">II", banner[16:24])
+checks["Snap banner dimensions"] = (
+    banner.startswith(b"\x89PNG\r\n\x1a\n")
+    and 720 <= banner_width <= 4320
+    and 240 <= banner_height <= 1440
+    and banner_width == 3 * banner_height
+    and len(banner) <= 2 * 1024 * 1024
+)
 failed = [name for name, valid in checks.items() if not valid]
 if failed:
     sys.exit("Metadata mismatch: " + ", ".join(failed))

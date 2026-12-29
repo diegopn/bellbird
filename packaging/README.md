@@ -61,7 +61,8 @@ Review the Store listing in the publisher dashboard. Use `snapcraft
 upload-metadata` with the matching snap if the summary, description or icon
 needs updating. Upload the five files from `data/screenshots/` in filename order
 in the dashboard and select the Productivity category. The Snap Store manages
-screenshots separately from the project manifest.
+screenshots separately from the project manifest. The featured banner is
+`data/store/bellbird-featured-banner.png` and is uploaded in the same dashboard.
 
 ## Release checklist
 
