@@ -20,7 +20,10 @@ for element in description:
     if element.tag == "p":
         paragraphs.append(element.text)
     elif element.tag == "ul":
-        paragraphs.append("\n".join(f"- {item.text}" for item in element))
+        paragraphs.append("\n".join(
+            f"- {item.text}" for item in element
+            if "{http://www.w3.org/XML/1998/namespace}lang" not in item.attrib
+        ))
 expected = "\n\n".join(paragraphs)
 
 if sys.argv[1:] == ["--debian"]:
@@ -35,6 +38,8 @@ snap_description = re.search(r"^description: \|\n((?:[ \t].*\n|\n)+)", snap, re.
 spec = (root / "packaging/rpm/bellbird.spec").read_text()
 spec_description = spec.split("%description\n", 1)[1].split("\n%prep", 1)[0].strip()
 cargo = tomllib.loads((root / "Cargo.toml").read_text())["package"]
+flatpark = (root / "packaging/flatpark/flatpark.yml").read_text()
+citation = (root / "CITATION.cff").read_text()
 summary = component.findtext("summary")
 checks = {
     "Snap summary": snap_summary == summary,
@@ -42,6 +47,10 @@ checks = {
     "RPM summary": re.search(r"^Summary:\s*(.+)$", spec, re.M).group(1) == summary,
     "Snap description": textwrap.dedent(snap_description).strip() == expected,
     "RPM description": spec_description == expected,
+    "FlatPark summary": re.search(r"^summary: (.+)$", flatpark, re.M).group(1) == summary,
+    "AppStream version": component.find("./releases/release").get("version") == cargo["version"],
+    "Citation version": f'\nversion: "{cargo["version"]}"\n' in citation,
+    "Snap icon": f"icon: data/icons/hicolor/scalable/apps/{app_id}.svg\n" in snap,
 }
 for path in [root / f"data/{app_id}.desktop", root / "snap/gui/bellbird.desktop"]:
     desktop = path.read_text()

@@ -185,6 +185,34 @@ jobs:
           path: Bellbird-*.snap
           if-no-files-found: error
 
+  flatpark-candidate:
+    needs: [version, deb-appimage]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bellbird-deb-appimage-*
+          path: packages
+          merge-multiple: true
+      - name: Prepare FlatPark candidate
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 scripts/prepare-flatpark.py \
+            --amd64 "packages/Bellbird-$VERSION-amd64.deb" \
+            --arm64 "packages/Bellbird-$VERSION-arm64.deb" \
+            --output "candidate/io.github.diegopn.Bellbird"
+          bash -n candidate/io.github.diegopn.Bellbird/resolve-update.sh
+          sh -n candidate/io.github.diegopn.Bellbird/apply_extra.sh
+          sh -n candidate/io.github.diegopn.Bellbird/bellbird-wrapper
+          tar -czf "Bellbird-$VERSION-flatpark-candidate.tar.gz" -C candidate io.github.diegopn.Bellbird
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpark-candidate
+          path: Bellbird-*-flatpark-candidate.tar.gz
+          if-no-files-found: error
+
   windows:
     needs: version
     strategy:
@@ -312,7 +340,7 @@ jobs:
 
   publish:
     if: needs.version.outputs.release_tag != ''
-    needs: [quality, version, flatpak, deb-appimage, rpm, snap, windows, macos]
+    needs: [quality, version, flatpak, deb-appimage, rpm, snap, flatpark-candidate, windows, macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

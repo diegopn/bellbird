@@ -52,7 +52,7 @@ Download the matching file from the [latest release](https://github.com/diegopn/
 - On Windows, download and run the EXE installer for your architecture.
 - On macOS, open the DMG and drag Bellbird into Applications. The app uses an ad hoc signature and has no notarization.
 
-The Desktop packages workflow builds on pushes to `develop` and on manual runs. Publishing a release attaches the packages to that release. The release tag must match the Cargo version, for example `v0.5.1`. To refresh an existing release from `develop`, run the Desktop packages workflow manually with its tag. A push whose final commit message contains `[publish-packages]` also refreshes the matching release.
+The Desktop packages workflow builds on pushes to `develop` and on manual runs. Publishing a release attaches the packages to that release. The release tag must match the Cargo version, for example `v0.6.0`. To refresh an existing release from `develop`, run the Desktop packages workflow manually with its tag. A push whose final commit message contains `[publish-packages]` also refreshes the matching release.
 
 ## Screenshots
 
