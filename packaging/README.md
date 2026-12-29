@@ -14,8 +14,9 @@ artifacts. No store upload or public release runs on an ordinary push.
 The files in `packaging/flatpark/` describe a package that downloads the official
 Debian release for each architecture. The generated entry copies the project's
 desktop file, AppStream metadata and icon. Screenshots remain linked to the
-same pinned upstream images. The package uses the GNOME runtime and opens
-files through the desktop portal.
+same upstream images. FlatPark requires its own prefilled issue form in the
+AppStream bugtracker field. The package uses the GNOME runtime and opens files
+through the desktop portal.
 
 After publishing the matching GitHub release, download its two Debian assets
 and prepare the entry from those exact files.

@@ -5,13 +5,30 @@ import argparse
 import hashlib
 import io
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
 import tomllib
+from urllib.parse import urlencode
+from xml.sax.saxutils import escape
 
 root = Path(__file__).resolve().parent.parent
 app_id = "io.github.diegopn.Bellbird"
+
+
+def flatpark_metainfo():
+    source = (root / f"data/{app_id}.metainfo.xml").read_text()
+    query = urlencode({"template": "1-bug.yml", "title": f"[Bug] {app_id}: ", "app": app_id})
+    url = escape(f"https://github.com/flatpark/flatpark/issues/new?{query}")
+    result, count = re.subn(
+        r'(<url type="bugtracker">)[^<]+(</url>)',
+        lambda match: f"{match[1]}{url}{match[2]}",
+        source,
+    )
+    if count != 1:
+        raise ValueError("expected one AppStream bugtracker URL")
+    return result
 
 
 def package_archive(path, members, prefix):
@@ -76,9 +93,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     for name in ("flatpark.yml", "apply_extra.sh", "bellbird-wrapper", "resolve-update.sh"):
         shutil.copy2(source / name, args.output / name)
-    for path in (root / f"data/{app_id}.desktop", root / f"data/{app_id}.metainfo.xml",
+    for path in (root / f"data/{app_id}.desktop",
                  root / f"data/icons/hicolor/scalable/apps/{app_id}.svg"):
         shutil.copy2(path, args.output / path.name)
+    (args.output / f"{app_id}.metainfo.xml").write_text(flatpark_metainfo())
     (args.output / f"{app_id}.yml").write_text(manifest)
     print(f"Prepared {args.output}. Publish only with packages from the matching public release.")
 
