@@ -206,6 +206,15 @@ jobs:
           bash -n candidate/io.github.diegopn.Bellbird/resolve-update.sh
           sh -n candidate/io.github.diegopn.Bellbird/apply_extra.sh
           sh -n candidate/io.github.diegopn.Bellbird/bellbird-wrapper
+          sudo apt-get update
+          sudo apt-get install -y libarchive-tools
+          for arch in amd64 arm64; do
+            extra="$RUNNER_TEMP/flatpark-$arch"
+            mkdir -p "$extra"
+            cp "packages/Bellbird-$VERSION-$arch.deb" "$extra/bellbird.deb"
+            EXTRA_ROOT="$extra" sh candidate/io.github.diegopn.Bellbird/apply_extra.sh
+            test -x "$extra/app/bin/bellbird"
+          done
           tar -czf "Bellbird-$VERSION-flatpark-candidate.tar.gz" -C candidate io.github.diegopn.Bellbird
       - uses: actions/upload-artifact@v4
         with:
