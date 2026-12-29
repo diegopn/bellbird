@@ -23,8 +23,16 @@ loaders=()
 for loader in "$resources"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so; do
   loaders+=(-x "$loader")
 done
-dylibbundler -of -b -od -d "$frameworks" -p @executable_path/../Frameworks/ \
-  -x "$macos/bellbird" -x "$macos/gdk-pixbuf-query-loaders" "${loaders[@]}" </dev/null
+search_paths=(-s "$prefix/lib/" -s "$prefix/opt/libadwaita/lib/" -s "$prefix/opt/gdk-pixbuf/lib/")
+while IFS= read -r formula; do
+  if test -d "$prefix/opt/$formula/lib"; then
+    search_paths+=(-s "$prefix/opt/$formula/lib/")
+  fi
+done < <(brew deps --recursive libadwaita gdk-pixbuf)
+# Abort if a library cannot be resolved. dylibbundler otherwise prompts on EOF.
+dylibbundler -of -b -od -ns -d "$frameworks" -p @executable_path/../Frameworks/ \
+  "${search_paths[@]}" -x "$macos/bellbird" -x "$macos/gdk-pixbuf-query-loaders" \
+  "${loaders[@]}" <<< quit
 for library in "$frameworks"/*.dylib "$resources"/lib/gdk-pixbuf-2.0/2.10.0/loaders/*.so \
   "$macos/gdk-pixbuf-query-loaders"; do
   codesign --force --sign - "$library"
