@@ -1,12 +1,23 @@
 Name:           bellbird
 Version:        %{bellbird_version}
 Release:        1%{?dist}
-Summary:        Offline document to LaTeX converter
+Summary:        Document to LaTeX converter for GNOME
 License:        GPL-3.0-or-later
 URL:            https://github.com/diegopn/bellbird
 
 %description
-Bellbird converts supported documents to structured LaTeX on the local computer.
+Bellbird is an offline GNOME app for converting documents into structured LaTeX. Open a document, choose an academic template, and copy or export the result as a single .tex file.
+
+Features
+
+- Import DOC, DOCX, ODT, EPUB, HTML, Markdown, Org, reStructuredText, plain text and existing LaTeX files.
+- Choose ABNT (abnTeX2), IEEE (IEEEtran), ACM (acmart), Elsevier (elsarticle) or Springer Nature (sn-jnl).
+- Preview the LaTeX source with line numbers and copy it to the clipboard or export it to a file.
+- Keep author information and image descriptions from the source when available.
+
+Bellbird processes files on your computer without an account or internet access. It does not compile PDFs or export separate image or bibliography files.
+
+The interface is available in English, Brazilian Portuguese, Spanish, French and Italian.
 
 %prep
 

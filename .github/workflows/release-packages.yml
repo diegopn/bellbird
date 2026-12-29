@@ -101,11 +101,12 @@ jobs:
           stage="$RUNNER_TEMP/deb"
           bash scripts/install-linux.sh "$stage" "$BELLBIRD_LOCALE_DIR"
           mkdir -p "$stage/DEBIAN" debian
-          printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Offline document to LaTeX converter\n' > debian/control
+          printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Document to LaTeX converter for GNOME\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e target/release/bellbird | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
-          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s\nDescription: Offline document to LaTeX converter\n' \
+          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s\n' \
             "$VERSION" "$DEB_ARCH" "$depends" > "$stage/DEBIAN/control"
+          python3 scripts/check-store-metadata.py --debian >> "$stage/DEBIAN/control"
           dpkg-deb --build --root-owner-group "$stage" "Bellbird-$VERSION-$DEB_ARCH.deb"
           dpkg-deb --info "Bellbird-$VERSION-$DEB_ARCH.deb" > /dev/null
       - name: Package AppImage
