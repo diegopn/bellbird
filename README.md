@@ -25,11 +25,34 @@ Bellbird converts documents to structured LaTeX locally. It prepares the source 
 
 ## At a glance
 
-| Input | Templates | Result |
-| --- | --- | --- |
-| `.doc`, `.docx`, `.epub`, `.htm`, `.html`, `.markdown`, `.md`, `.odt`, `.org`, `.rst`, `.tex`, `.txt` | ABNT, IEEE, ACM, Elsevier, Springer Nature | One editable `.tex` file, ready to copy or export |
+- Imports 12 document formats, including Word, OpenDocument, EPUB, Markdown, HTML, and plain text.
+- Applies five academic templates: ABNT, IEEE, ACM, Elsevier, and Springer Nature.
+- Processes files locally without requiring an account or internet connection.
+- Exports one editable `.tex` file for continued work in a LaTeX editor.
+- Uses source author information and keeps image descriptions as text when available.
 
-Bellbird uses author information from the source when available. It does not compile PDFs or export separate image or bibliography files; image descriptions are kept as text when available.
+Bellbird does not compile PDFs or export separate image or bibliography files.
+
+## Downloads
+
+Tagged releases include packages for the following systems and architectures.
+
+| System | Packages | Architectures |
+| --- | --- | --- |
+| Linux | Flatpak, Snap, RPM, DEB, AppImage | x86_64 and ARM64 |
+| Windows | EXE installer | x64 and ARM64 |
+| macOS | DMG | Apple Silicon |
+
+Download the matching file from the [latest release](https://github.com/diegopn/bellbird/releases/latest).
+
+- Install Flatpak with `flatpak install --user ./FILE.flatpak`.
+- Install DEB with `sudo apt install ./FILE.deb` or RPM with `sudo dnf install ./FILE.rpm`.
+- Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
+- Make the AppImage executable with `chmod +x FILE.AppImage`, then open it.
+- On Windows, download and run the EXE installer for your architecture.
+- On macOS, open the DMG and drag Bellbird into Applications. The app uses an ad hoc signature and has no notarization.
+
+The Desktop packages workflow builds on pushes to `develop` and on manual runs. Publishing a release attaches the packages to that release. The release tag must match the Cargo version, for example `v0.5.0`. To refresh an existing release from `develop`, run the Desktop packages workflow manually with its tag. A push whose final commit message contains `[publish-packages]` also refreshes the matching release.
 
 ## Screenshots
 

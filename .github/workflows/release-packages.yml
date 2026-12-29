@@ -1,0 +1,336 @@
+name: Desktop packages
+
+on:
+  push:
+    branches: [develop, main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to attach packages to (leave empty for a test build)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+          PUBLISH_PACKAGES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-packages]') }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          if [[ "$PUBLISH_PACKAGES" == true ]]; then RELEASE_TAG="v$version"; fi
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then
+            echo "Release tag must match Cargo.toml: v$version" >&2
+            exit 1
+          fi
+          if [[ -n "$RELEASE_TAG" ]]; then
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
+  flatpak:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: flatpak/io.github.diegopn.Bellbird.yml
+          bundle: Bellbird-${{ needs.version.outputs.version }}-${{ matrix.arch }}.flatpak
+          artifact-name: bellbird-flatpak-${{ matrix.arch }}
+          arch: ${{ matrix.arch }}
+          upload-artifact: true
+
+  deb-appimage:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            deb_arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+      BELLBIRD_LOCALE_DIR: ${{ github.workspace }}/target/package-locale
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config gettext libgtk-4-dev libadwaita-1-dev \
+            libgdk-pixbuf-2.0-dev librsvg2-common adwaita-icon-theme dpkg-dev curl
+      - name: Build
+        run: cargo build --locked --release
+      - name: Package deb
+        run: |
+          stage="$RUNNER_TEMP/deb"
+          bash scripts/install-linux.sh "$stage" "$BELLBIRD_LOCALE_DIR"
+          mkdir -p "$stage/DEBIAN" debian
+          printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Offline document to LaTeX converter\n' > debian/control
+          depends=$(dpkg-shlibdeps -O -e target/release/bellbird | sed -n 's/^shlibs:Depends=//p')
+          test -n "$depends"
+          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s\nDescription: Offline document to LaTeX converter\n' \
+            "$VERSION" "$DEB_ARCH" "$depends" > "$stage/DEBIAN/control"
+          dpkg-deb --build --root-owner-group "$stage" "Bellbird-$VERSION-$DEB_ARCH.deb"
+          dpkg-deb --info "Bellbird-$VERSION-$DEB_ARCH.deb" > /dev/null
+      - name: Package AppImage
+        run: bash scripts/package-appimage.sh "$ARCH" "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-deb-appimage-${{ matrix.arch }}
+          path: |
+            Bellbird-*.deb
+            Bellbird-*.AppImage
+          if-no-files-found: error
+
+  rpm:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: fedora:44
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install dependencies
+        run: dnf install -y cargo rust gcc pkgconf-pkg-config gtk4-devel libadwaita-devel gettext rpm-build git
+      - uses: actions/checkout@v4
+      - name: Build and package
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          export BELLBIRD_LOCALE_DIR="$PWD/target/package-locale"
+          cargo build --locked --release
+          rpmbuild -bb packaging/rpm/bellbird.spec \
+            --define "_topdir $RUNNER_TEMP/rpmbuild" \
+            --define "bellbird_version $VERSION" \
+            --define "bellbird_source $PWD"
+          cp "$RUNNER_TEMP"/rpmbuild/RPMS/"$ARCH"/*.rpm .
+          rpm -qp ./*.rpm > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-rpm-${{ matrix.arch }}
+          path: "*.rpm"
+          if-no-files-found: error
+
+  snap:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: snapcore/action-build@v1
+        id: build
+      - name: Name snap
+        env:
+          SNAP_FILE: ${{ steps.build.outputs.snap }}
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: cp "$SNAP_FILE" "Bellbird-$VERSION-$ARCH.snap"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-snap-${{ matrix.arch }}
+          path: Bellbird-*.snap
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            system: UCRT64
+            prefix: mingw-w64-ucrt-x86_64
+          - arch: arm64
+            runner: windows-11-arm
+            system: CLANGARM64
+            prefix: mingw-w64-clang-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: git config --global core.autocrlf input
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.system }}
+          update: true
+          install: >-
+            ${{ matrix.prefix }}-rust
+            ${{ matrix.prefix }}-libadwaita
+            ${{ matrix.prefix }}-pkgconf
+            ${{ matrix.prefix }}-gettext-tools
+      - name: Build and stage
+        shell: msys2 {0}
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          export BELLBIRD_LOCALE_DIR="$(cygpath -w "$PWD/target/package-locale")"
+          cargo build --locked --release
+          bash scripts/package-windows.sh "Bellbird-$ARCH-stage"
+      - name: Install installer compiler
+        shell: pwsh
+        run: choco install innosetup --yes --no-progress
+      - name: Build installer
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { throw "Installer compiler not found" }
+          $stage = (Resolve-Path "Bellbird-$env:ARCH-stage").Path
+          & $compiler "/DArch=$env:ARCH" "/DAppVersion=$env:VERSION" "/DStage=$stage" "packaging/windows/bellbird.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item "packaging/windows/Output/*.exe" .
+      - name: Verify installer
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem Bellbird-*-windows-*-setup.exe).FullName
+          $directory = Join-Path $env:RUNNER_TEMP "bellbird-install"
+          $setup = Start-Process $installer -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$directory" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer failed: $($setup.ExitCode)" }
+          $process = Start-Process (Join-Path $directory "bin/bellbird.exe") -PassThru
+          Start-Sleep -Seconds 8
+          if ($process.HasExited) { throw "Bellbird exited during startup: $($process.ExitCode)" }
+          Stop-Process -Id $process.Id
+          $uninstall = Start-Process (Join-Path $directory "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-windows-${{ matrix.arch }}
+          path: Bellbird-*-windows-*-setup.exe
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-15
+    env:
+      BELLBIRD_VERSION: ${{ needs.version.outputs.version }}
+      BELLBIRD_LOCALE_DIR: ${{ github.workspace }}/target/package-locale
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.92.0
+      - name: Install dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          brew install libadwaita gettext pkgconf dylibbundler adwaita-icon-theme
+          echo "PKG_CONFIG_PATH=$(brew --prefix gettext)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix gettext)/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+      - name: Build application
+        timeout-minutes: 30
+        run: cargo build --locked --release
+      - name: Package application
+        timeout-minutes: 20
+        run: bash scripts/package-macos.sh "$RUNNER_TEMP/Bellbird.app"
+      - name: Create disk image
+        timeout-minutes: 10
+        run: |
+          mkdir -p "$RUNNER_TEMP/dmg"
+          mv "$RUNNER_TEMP/Bellbird.app" "$RUNNER_TEMP/dmg/"
+          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
+          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Bellbird.app"
+          hdiutil create -volname Bellbird -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
+          hdiutil verify "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
+      - name: Verify application from disk image
+        timeout-minutes: 5
+        run: |
+          mount="$RUNNER_TEMP/bellbird-mount"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Bellbird.app"
+          codesign --verify --deep --strict "$app"
+          file "$app/Contents/MacOS/bellbird" | grep arm64
+          "$app/Contents/MacOS/bellbird" > "$RUNNER_TEMP/bellbird-startup.log" 2>&1 &
+          pid=$!
+          sleep 15
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/bellbird-startup.log"
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-macos-arm64
+          path: Bellbird-*-macos-arm64.dmg
+          if-no-files-found: error
+
+  publish:
+    if: needs.version.outputs.release_tag != ''
+    needs: [quality, version, flatpak, deb-appimage, rpm, snap, windows, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bellbird-*
+          path: dist
+          merge-multiple: true
+      - name: Attach packages to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          while IFS= read -r asset; do
+            if [[ -n "$asset" ]]; then
+              gh release download "$RELEASE_TAG" --pattern "$asset" --dir dist
+            fi
+          done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.name | endswith("-source.tar.gz")) | .name')
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          gh release upload "$RELEASE_TAG" dist/* --clobber

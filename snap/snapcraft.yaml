@@ -1,0 +1,44 @@
+name: bellbird
+base: core24
+adopt-info: bellbird
+summary: Convert documents to structured LaTeX
+description: |
+  Bellbird converts supported documents to a single LaTeX file locally.
+grade: stable
+confinement: strict
+
+platforms:
+  amd64:
+  arm64:
+
+apps:
+  bellbird:
+    command: usr/bin/bellbird
+    extensions: [gnome]
+    plugs: [home, removable-media]
+
+parts:
+  bellbird:
+    plugin: nil
+    source: .
+    build-packages:
+      - curl
+      - gcc
+      - libc6-dev
+      - gettext
+      - pkg-config
+      - libgtk-4-dev
+      - libadwaita-1-dev
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+    override-build: |
+      export RUSTUP_HOME="$CRAFT_PART_BUILD/.rustup"
+      export CARGO_HOME="$CRAFT_PART_BUILD/.cargo"
+      curl -fsSL "https://static.rust-lang.org/rustup/dist/$(uname -m)-unknown-linux-gnu/rustup-init" -o rustup-init
+      chmod +x rustup-init
+      ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.92.0
+      export PATH="$CARGO_HOME/bin:$PATH"
+      export BELLBIRD_LOCALE_DIR="$CRAFT_PART_BUILD/target/package-locale"
+      cargo build --locked --release
+      bash scripts/install-linux.sh "$CRAFT_PART_INSTALL" "$BELLBIRD_LOCALE_DIR"
