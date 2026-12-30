@@ -328,7 +328,7 @@ jobs:
           RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (!$env:RELEASE_TAG) {
+          if (!$env:RELEASE_TAG -and !$env:STORE_IDENTITY) {
             $env:STORE_IDENTITY = 'Bellbird.Test'
             $env:STORE_PUBLISHER = 'CN=Bellbird Test'
             $env:STORE_DISPLAY = 'Bellbird Test'
