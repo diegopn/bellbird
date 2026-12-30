@@ -29,6 +29,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.version.outputs.release_tag }}
+      repository_key: ${{ steps.signing.outputs.repository_key }}
     steps:
       - uses: actions/checkout@v4
       - id: version
@@ -49,6 +50,28 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare repository signing key
+        id: signing
+        if: steps.version.outputs.release_tag != ''
+        env:
+          SIGNING_KEY: ${{ secrets.LINUX_REPOSITORY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" || { echo "::error::Missing LINUX_REPOSITORY_SIGNING_KEY"; exit 1; }
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')
+          test -n "$key"
+          printf 'Bellbird signing check\n' > "$GNUPGHOME/check"
+          gpg --batch --pinentry-mode loopback --passphrase '' --local-user "$key" --detach-sign --output "$GNUPGHOME/check.sig" "$GNUPGHOME/check"
+          gpg --batch --verify "$GNUPGHOME/check.sig" "$GNUPGHOME/check"
+          public_key=$(gpg --batch --armor --export "$key" | base64 -w0)
+          test -n "$public_key"
+          echo "repository_key=$public_key" >> "$GITHUB_OUTPUT"
+
   deb:
     needs: version
     strategy:
@@ -66,6 +89,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
       DEB_ARCH: ${{ matrix.deb_arch }}
+      REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
       BELLBIRD_LOCALE_DIR: ${{ github.workspace }}/target/package-locale
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +106,12 @@ jobs:
           stage="$RUNNER_TEMP/deb"
           bash scripts/install-linux.sh "$stage" "$BELLBIRD_LOCALE_DIR"
           mkdir -p "$stage/DEBIAN" debian
+          if [[ -n "$REPOSITORY_KEY" ]]; then
+            install -d "$stage/usr/share/keyrings" "$stage/etc/apt/sources.list.d"
+            printf '%s' "$REPOSITORY_KEY" | base64 -d > "$stage/usr/share/keyrings/bellbird-archive-keyring.asc"
+            install -m644 packaging/linux/bellbird.sources "$stage/etc/apt/sources.list.d/bellbird.sources"
+            printf '/etc/apt/sources.list.d/bellbird.sources\n' > "$stage/DEBIAN/conffiles"
+          fi
           printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Document to LaTeX converter for GNOME\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e target/release/bellbird | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
@@ -111,6 +141,7 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
+      REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
     defaults:
       run:
         shell: bash
@@ -123,9 +154,15 @@ jobs:
           test "$(uname -m)" = "$ARCH"
           export BELLBIRD_LOCALE_DIR="$PWD/target/package-locale"
           cargo build --locked --release
-          rpmbuild -bb packaging/rpm/bellbird.spec \
+          repository_args=()
+          if [[ -n "$REPOSITORY_KEY" ]]; then
+            printf '%s' "$REPOSITORY_KEY" | base64 -d > "$RUNNER_TEMP/bellbird.asc"
+            repository_args=(--define "bellbird_repository 1" --define "bellbird_repository_key $RUNNER_TEMP/bellbird.asc")
+          fi
+          rpmbuild -bb packaging/rpm/bellbird.spec "${repository_args[@]}" \
             --define "_topdir $RUNNER_TEMP/rpmbuild" \
             --define "bellbird_version $VERSION" \
+            --define "_rpmformat 4" \
             --define "bellbird_source $PWD"
           cp "$RUNNER_TEMP"/rpmbuild/RPMS/"$ARCH"/*.rpm .
           rpm -qp ./*.rpm > /dev/null
@@ -276,11 +313,33 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: bellbird-*
           path: dist
           merge-multiple: true
+      - name: Build signed Linux repositories
+        env:
+          SIGNING_KEY: ${{ secrets.LINUX_REPOSITORY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev rpm createrepo-c gnupg
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          mkdir -p public
+          bash packaging/linux/repositories.sh dist public
+          cp public/bellbird-signing-key.asc dist/
+      - uses: actions/upload-pages-artifact@v3
+        if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        with:
+          path: public
       - name: Attach packages to release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -295,7 +354,7 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS.txt)
           gh release upload "$RELEASE_TAG" dist/* --clobber
       - name: Publish verified draft
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -303,3 +362,24 @@ jobs:
         run: |
           test -n "$RELEASE_TAG"
           gh release edit "$RELEASE_TAG" --draft=false
+
+  pages:
+    needs: [version, publish]
+    if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Publish Linux repositories
+        id: deploy
+        uses: actions/deploy-pages@v4

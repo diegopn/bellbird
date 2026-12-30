@@ -26,6 +26,10 @@ The interface is available in English, Brazilian Portuguese, Spanish, French and
 %install
 cd "%{bellbird_source}"
 bash scripts/install-linux.sh "%{buildroot}" "%{bellbird_source}/target/package-locale"
+%if 0%{?bellbird_repository}
+install -Dm644 "%{bellbird_repository_key}" "%{buildroot}/etc/pki/rpm-gpg/RPM-GPG-KEY-bellbird"
+install -Dm644 packaging/linux/bellbird.repo "%{buildroot}/etc/yum.repos.d/bellbird.repo"
+%endif
 
 %files
 %license /usr/share/licenses/bellbird/LICENSE
@@ -34,3 +38,7 @@ bash scripts/install-linux.sh "%{buildroot}" "%{bellbird_source}/target/package-
 /usr/share/metainfo/io.github.diegopn.Bellbird.metainfo.xml
 /usr/share/icons/hicolor/*/*/*
 /usr/share/locale/*/LC_MESSAGES/io.github.diegopn.Bellbird.mo
+%if 0%{?bellbird_repository}
+%config(noreplace) /etc/yum.repos.d/bellbird.repo
+/etc/pki/rpm-gpg/RPM-GPG-KEY-bellbird
+%endif

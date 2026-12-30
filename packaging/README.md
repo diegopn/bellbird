@@ -9,6 +9,38 @@ comes from `data/icons/hicolor/scalable/apps/`. Run
 The `develop` builds prepare packages and a FlatPark candidate as workflow
 artifacts. No store upload or public release runs on an ordinary push.
 
+## Linux updates
+
+Release DEB and RPM packages install the Bellbird repository configuration and
+its public signing key. APT and DNF can then discover new versions through the
+system update tools. Automatic installation follows the system's update
+settings. Older packages need to be replaced once with a release that includes
+the repository configuration.
+
+The APT repository targets compatible Debian and Ubuntu systems. The RPM
+repository currently targets Fedora 44 on x86_64 and aarch64. Other Fedora
+releases need matching builds and repository indexes.
+
+### Initial setup
+
+In the repository settings, set **Pages > Build and deployment > Source** to
+**GitHub Actions**. Add an Actions secret named
+`LINUX_REPOSITORY_SIGNING_KEY` containing an ASCII-armored OpenPGP private
+signing key without a passphrase. Use a dedicated key and keep a secure backup.
+Export it directly into the secret without printing it to the terminal.
+
+The release workflow signs the APT indexes, RPM packages and RPM metadata with
+that key. It publishes the repositories to
+https://diegopn.github.io/bellbird/ after the release is published. Keep the
+same key for future releases. Changing it requires a migration for existing
+installations. Repository settings and GitHub Pages deployment permissions
+must allow the workflow to publish.
+
+A normal development build does not require the secret. A release build
+requires it and stops if signing fails. Test the first published release by
+installing its DEB or RPM, refreshing the package metadata, and checking that
+the Bellbird repository appears in the system package manager.
+
 ## FlatPark
 
 The files in `packaging/flatpark/` describe a package that downloads the official
@@ -69,5 +101,7 @@ screenshots separately from the project manifest. The featured banner is
 Create a draft release with the matching Cargo version and run Desktop packages
 with the release tag and publishing enabled. The workflow attaches RPM, DEB,
 Snap and Windows installers for both architectures, then publishes the draft
-after the checks pass. Generate the final FlatPark entry from the published
+after the checks pass and deploys the signed Linux repositories. A push to `main`
+with `[publish-packages]` in the commit message also publishes the matching draft.
+Generate the final FlatPark entry from the published
 Debian assets. Store submissions and channel releases remain manual.

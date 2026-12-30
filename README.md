@@ -48,11 +48,17 @@ Download the matching file from the [latest release](https://github.com/diegopn/
 - Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
 - On Windows, download and run the EXE installer for your architecture.
 
+Release DEB and RPM packages add Bellbird's signed package repository.
+After installation, system update tools can discover new versions. Older
+installations need to install a new release package once to enable updates.
+The RPM repository currently targets Fedora 44.
+
 The Desktop packages workflow builds on pushes and manual runs. To publish a
 release, create a draft with a tag matching the Cargo version, then run the
-workflow with that tag and enable publishing. It attaches the verified packages
-and publishes the draft after all builds pass. See [store packaging](packaging/README.md)
-for FlatPark and Snap Store steps.
+workflow with that tag and enable publishing. It attaches the verified packages,
+publishes the draft and deploys the Linux repositories after all builds pass.
+See [packaging](packaging/README.md) for signing, GitHub Pages, FlatPark and
+Snap Store setup.
 
 ## Screenshots
 
