@@ -7,7 +7,9 @@ comes from `data/icons/hicolor/scalable/apps/`. Run
 `python3 scripts/check-store-metadata.py` after editing these files.
 
 The `develop` builds prepare packages and a FlatPark candidate as workflow
-artifacts. No store upload or public release runs on an ordinary push.
+artifacts. Pushes to `main` publish automatically when the Cargo version has
+not yet been released. Pushes with an already published version do not publish
+again.
 
 ## Linux updates
 
@@ -40,6 +42,25 @@ A normal development build does not require the secret. A release build
 requires it and stops if signing fails. Test the first published release by
 installing its DEB or RPM, refreshing the package metadata, and checking that
 the Bellbird repository appears in the system package manager.
+
+## Store credentials
+
+Set these GitHub Actions secrets before releasing a new version.
+
+- `SNAPCRAFT_STORE_CREDENTIALS` with permission to upload Bellbird snaps.
+- `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
+  `AZURE_AD_APPLICATION_SECRET` and `SELLER_ID` for Microsoft Partner Center.
+
+Set repository variables `MSSTORE_PRODUCT_ID`, `MSSTORE_PACKAGE_IDENTITY`,
+`MSSTORE_PUBLISHER` and `MSSTORE_PUBLISHER_DISPLAY` from the reserved
+Bellbird listing. The Microsoft account must authorize the application to
+submit updates. The Snap name must be registered to the publishing account.
+FlatPark must approve the upstream listing and allow its publish action.
+
+The workflow checks required store settings before publishing. After the GitHub
+release, it deploys signed Linux repositories, uploads both snaps to stable,
+notifies FlatPark and submits the two MSIX architectures to Microsoft Store.
+Store review and automatic updates follow each store's policies.
 
 ## FlatPark
 
@@ -98,10 +119,11 @@ screenshots separately from the project manifest. The featured banner is
 
 ## Release checklist
 
-Create a draft release with the matching Cargo version and run Desktop packages
-with the release tag and publishing enabled. The workflow attaches RPM, DEB,
-Snap and Windows installers for both architectures, then publishes the draft
-after the checks pass and deploys the signed Linux repositories. A push to `main`
-with `[publish-packages]` in the commit message also publishes the matching draft.
-Generate the final FlatPark entry from the published
-Debian assets. Store submissions and channel releases remain manual.
+Update the Cargo version and matching AppStream and citation versions, then
+merge into `main`. Desktop packages builds and checks both architectures before
+creating the GitHub release and publishing to the configured destinations.
+An ordinary `develop` push only creates test artifacts.
+
+If a store submission fails, rerun the failed jobs in the original workflow.
+Check the store dashboards for certification status. Existing Linux users need
+to install a release containing the repository configuration once.

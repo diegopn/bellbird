@@ -30,25 +30,71 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.version.outputs.release_tag }}
       repository_key: ${{ steps.signing.outputs.repository_key }}
+      publish_release: ${{ steps.version.outputs.publish_release }}
     steps:
       - uses: actions/checkout@v4
       - id: version
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-          PUBLISH_PACKAGES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-packages]') }}
+          AUTO_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          PUBLISH: ${{ inputs.publish_release }}
           GH_TOKEN: ${{ github.token }}
+          SNAP_TOKEN: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          AZURE_TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER: ${{ secrets.SELLER_ID }}
+          STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+          STORE_IDENTITY: ${{ vars.MSSTORE_PACKAGE_IDENTITY }}
+          STORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
+          STORE_DISPLAY: ${{ vars.MSSTORE_PUBLISHER_DISPLAY }}
         run: |
+          set -euo pipefail
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          if [[ "$PUBLISH_PACKAGES" == true ]]; then RELEASE_TAG="v$version"; fi
-          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then
-            echo "Release tag must match Cargo.toml: v$version" >&2
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          publish=false
+          error=$(mktemp)
+          trap 'rm -f "$error"' EXIT
+          if [[ "$AUTO_RELEASE" == true ]]; then
+            if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>"$error"); then
+              if [[ "$(jq -r .draft <<< "$release")" != true ]]; then
+                echo "Version $tag is already published."
+              else
+                RELEASE_TAG="$tag"
+                publish=true
+              fi
+            elif grep -q 'HTTP 404' "$error"; then
+              RELEASE_TAG="$tag"
+              publish=true
+            else
+              cat "$error" >&2
+              exit 1
+            fi
+          elif [[ "$PUBLISH" == true && -n "$RELEASE_TAG" ]]; then
+            publish=true
+          fi
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$tag" ]]; then
+            echo "Release tag must match Cargo.toml: $tag" >&2
             exit 1
           fi
-          if [[ -n "$RELEASE_TAG" ]]; then
-            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          if [[ "$publish" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Publish from main only"; exit 1; }
+            for name in SNAP_TOKEN AZURE_TENANT AZURE_CLIENT AZURE_SECRET SELLER STORE_PRODUCT STORE_IDENTITY STORE_PUBLISHER STORE_DISPLAY; do
+              [[ -n "${!name}" ]] || { echo "::error::Missing store configuration: $name"; exit 1; }
+            done
+            if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"${error:-/dev/null}"); then
+              [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              [[ "$tag" != "$latest" && "$(printf '%s\n%s\n' "$tag" "$latest" | sort -V | tail -1)" == "$tag" ]] || {
+                echo "::error::Release must be newer than $latest"; exit 1;
+              }
+            elif ! grep -q 'HTTP 404' "${error:-/dev/null}"; then
+              echo "::error::Cannot check latest release"; exit 1
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "publish_release=$publish" >> "$GITHUB_OUTPUT"
 
       - name: Prepare repository signing key
         id: signing
@@ -272,6 +318,36 @@ jobs:
           export BELLBIRD_LOCALE_DIR="$(cygpath -w "$PWD/target/package-locale")"
           cargo build --locked --release
           bash scripts/package-windows.sh "Bellbird-$ARCH-stage"
+      - name: Prepare Windows Store package
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          STORE_IDENTITY: ${{ vars.MSSTORE_PACKAGE_IDENTITY }}
+          STORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
+          STORE_DISPLAY: ${{ vars.MSSTORE_PUBLISHER_DISPLAY }}
+          RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:RELEASE_TAG) {
+            $env:STORE_IDENTITY = 'Bellbird.Test'
+            $env:STORE_PUBLISHER = 'CN=Bellbird Test'
+            $env:STORE_DISPLAY = 'Bellbird Test'
+          }
+          $arch = if ($env:ARCH -eq 'x64') { 'x64' } else { 'arm64' }
+          python scripts/prepare-msix.py --source "Bellbird-$env:ARCH-stage" --stage msix-stage --identity $env:STORE_IDENTITY --publisher $env:STORE_PUBLISHER --display $env:STORE_DISPLAY --arch $arch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse -File |
+            Where-Object { $_.FullName -like '*\x64\makeappx.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'MakeAppx not found' }
+          & $makeappx.FullName pack /d (Resolve-Path msix-stage).Path /p "Bellbird-$env:ARCH.msix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-msix-${{ matrix.arch }}
+          path: Bellbird-*.msix
+          if-no-files-found: error
       - name: Install installer compiler
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -337,7 +413,7 @@ jobs:
           bash packaging/linux/repositories.sh dist public
           cp public/bellbird-signing-key.asc dist/
       - uses: actions/upload-pages-artifact@v3
-        if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: needs.version.outputs.publish_release == 'true'
         with:
           path: public
       - name: Attach packages to release
@@ -346,6 +422,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
         run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --draft --generate-notes --title "Bellbird ${RELEASE_TAG#v}"
+          fi
+          test "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           while IFS= read -r asset; do
             if [[ -n "$asset" ]]; then
               gh release download "$RELEASE_TAG" --pattern "$asset" --dir dist
@@ -354,18 +434,18 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS.txt)
           gh release upload "$RELEASE_TAG" dist/* --clobber
       - name: Publish verified draft
-        if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        if: needs.version.outputs.publish_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
         run: |
           test -n "$RELEASE_TAG"
-          gh release edit "$RELEASE_TAG" --draft=false
+          gh release edit "$RELEASE_TAG" --draft=false --latest
 
   pages:
     needs: [version, publish]
-    if: (github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    if: needs.version.outputs.publish_release == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -383,3 +463,98 @@ jobs:
       - name: Publish Linux repositories
         id: deploy
         uses: actions/deploy-pages@v4
+
+  snap-store:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download and publish Snap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          mkdir dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "Bellbird-*-$ARCH.snap" --dir dist
+          test "$(find dist -name '*.snap' | wc -l)" -eq 1
+          sudo snap install snapcraft --classic
+          snapcraft upload dist/*.snap --release=stable
+
+  flatpark:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets |
+            jq -e --arg version "${TAG#v}" '(.isDraft | not) and (.isPrerelease | not) and
+              ([.assets[].name | select(. == ("Bellbird-" + $version + "-amd64.deb"))] | length == 1) and
+              ([.assets[].name | select(. == ("Bellbird-" + $version + "-arm64.deb"))] | length == 1)' > /dev/null
+      - uses: flatpark/publish-action@b67fca1b80b095541bc011967e0a35292bed14d8
+        with:
+          app-id: io.github.diegopn.Bellbird
+          tag: ${{ needs.version.outputs.release_tag }}
+
+  microsoft-store:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    runs-on: windows-2022
+    steps:
+      - name: Check latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $latest -ne $env:TAG) { throw 'Release is no longer current' }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: store-msix-*
+          merge-multiple: true
+          path: store-packages
+      - name: Bundle architectures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (@(Get-ChildItem store-packages -Filter *.msix).Count -ne 2) { throw 'Expected two MSIX packages' }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse -File |
+            Where-Object { $_.FullName -like '*\x64\makeappx.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'MakeAppx not found' }
+          $bundle = Join-Path $env:RUNNER_TEMP 'Bellbird.msixbundle'
+          & $makeappx.FullName bundle /d (Resolve-Path store-packages).Path /p $bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Join-Path $env:RUNNER_TEMP 'Bellbird.zip'
+          Compress-Archive -Path $bundle -DestinationPath $zip
+          Move-Item $zip (Join-Path $env:RUNNER_TEMP 'Bellbird.msixupload')
+      - uses: microsoft/microsoft-store-apppublisher@v1.1
+      - name: Submit to Microsoft Store
+        shell: pwsh
+        env:
+          TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER: ${{ secrets.SELLER_ID }}
+          PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          msstore reconfigure --tenantId $env:TENANT --sellerId $env:SELLER --clientId $env:CLIENT --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msstore publish $env:RUNNER_TEMP --inputFile (Join-Path $env:RUNNER_TEMP 'Bellbird.msixupload') --appId $env:PRODUCT --replacePackages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
