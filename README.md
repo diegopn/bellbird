@@ -53,12 +53,13 @@ After installation, system update tools can discover new versions. Older
 installations need to install a new release package once to enable updates.
 The RPM repository currently targets Fedora 44.
 
-The Desktop packages workflow builds on pushes and manual runs. To publish a
-release, create a draft with a tag matching the Cargo version, then run the
-workflow with that tag and enable publishing. It attaches the verified packages,
-publishes the draft and deploys the Linux repositories after all builds pass.
-See [packaging](packaging/README.md) for signing, GitHub Pages, FlatPark and
-Snap Store setup.
+Desktop packages builds RPM, DEB, Snap and Windows installers for x86_64 and
+ARM64. A new Cargo version merged into `main` triggers publication to GitHub
+Releases, the signed Linux repositories, Snap Store, FlatPark and Microsoft
+Store. Builds on `develop` produce test artifacts.
+
+Store publication requires the account credentials and listing details described
+in [packaging](packaging/README.md). Store review times vary.
 
 ## Screenshots
 

@@ -71,8 +71,8 @@ same upstream images. FlatPark requires its own prefilled issue form in the
 AppStream bugtracker field. The package uses the GNOME runtime and opens files
 through the desktop portal.
 
-After publishing the matching GitHub release, download its two Debian assets
-and prepare the entry from those exact files.
+The release workflow notifies FlatPark after publishing the matching Debian
+assets. To prepare the entry locally for inspection, download those exact files.
 
 ```sh
 gh release download v0.6.0 -R diegopn/bellbird --pattern 'Bellbird-0.6.0-*.deb' --dir /tmp/bellbird-debs
@@ -101,8 +101,9 @@ The Snap build uses `snap/snapcraft.yaml` and the same project icon. Build with
 Store publication requires an authorized Snap Store account and an available
 snap name.
 
-When ready, register the name if needed, upload the matching builds and release
-them to the intended channel. For example, after authenticating:
+The release workflow uploads both architectures to stable after publication.
+Register the name and configure the secret first. To retry an upload manually
+after authenticating:
 
 ```sh
 snapcraft register bellbird
