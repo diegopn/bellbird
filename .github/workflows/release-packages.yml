@@ -529,6 +529,8 @@ jobs:
           path: store-packages
       - name: Bundle architectures
         shell: pwsh
+        env:
+          CARGO_VERSION: ${{ needs.version.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           if (@(Get-ChildItem store-packages -Filter *.msix).Count -ne 2) { throw 'Expected two MSIX packages' }
@@ -538,7 +540,9 @@ jobs:
             Sort-Object FullName -Descending | Select-Object -First 1
           if (!$makeappx) { throw 'MakeAppx not found' }
           $bundle = Join-Path $env:RUNNER_TEMP 'Bellbird.msixbundle'
-          & $makeappx.FullName bundle /d (Resolve-Path store-packages).Path /p $bundle
+          $parts = $env:CARGO_VERSION.Split('.')
+          $bundleVersion = "{0}.{1}.{2}.0" -f ([int]$parts[0] + 1), $parts[1], $parts[2]
+          & $makeappx.FullName bundle /d (Resolve-Path store-packages).Path /p $bundle /bv $bundleVersion
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zip = Join-Path $env:RUNNER_TEMP 'Bellbird.zip'
           Compress-Archive -Path $bundle -DestinationPath $zip
