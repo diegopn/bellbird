@@ -1,5 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use gtk::glib;
 
@@ -28,4 +30,5 @@ pub(super) struct UiState {
     pub(super) imported: Option<ImportedFile>,
     pub(super) output: String,
     pub(super) import_generation: u64,
+    pub(super) import_cancelled: Arc<AtomicBool>,
 }

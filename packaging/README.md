@@ -19,8 +19,9 @@ system update tools. Automatic installation follows the system's update
 settings. Older packages need to be replaced once with a release that includes
 the repository configuration.
 
-The APT repository targets compatible Debian and Ubuntu systems. The RPM
-repository currently targets Fedora 44 on x86_64 and aarch64. Other Fedora
+DEB packages are built on Ubuntu 24.04 and require compatible Debian or Ubuntu
+libraries. The RPM
+repository currently targets Fedora 44 and 45 on x86_64 and aarch64. Other Fedora
 releases need matching builds and repository indexes.
 
 ### Initial setup
@@ -45,7 +46,9 @@ the Bellbird repository appears in the system package manager.
 
 ## Store credentials
 
-Set these GitHub Actions secrets before releasing a new version.
+Set these GitHub Actions secrets before merging a new version. The release
+stops before publication if any store configuration is missing. Linux
+repository publication also requires the signing key.
 
 - `SNAPCRAFT_STORE_CREDENTIALS` with permission to upload Bellbird snaps.
 - `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
@@ -55,14 +58,20 @@ Set repository variables `MSSTORE_PRODUCT_ID`, `MSSTORE_PACKAGE_IDENTITY`,
 `MSSTORE_PUBLISHER` and `MSSTORE_PUBLISHER_DISPLAY` from the reserved
 Bellbird listing. The Microsoft account must authorize the application to
 submit updates. The Snap name must be registered to the publishing account.
-FlatPark must approve the upstream listing and allow its publish action.
+FlatPark notifications require an existing listing linked to the upstream repository.
 
-The workflow checks required store settings before publishing. After the GitHub
-release, it deploys signed Linux repositories, uploads both snaps to stable,
-notifies FlatPark and submits the two MSIX architectures to Microsoft Store.
+After the GitHub release, the workflow deploys signed Linux repositories,
+notifies FlatPark, and submits packages to each configured store. Snap uploads
+both architectures to stable. Microsoft Store receives a combined MSIX bundle.
 Store review and automatic updates follow each store's policies.
 
 ## FlatPark
+
+Bellbird does not maintain or publish a separate Flatpak bundle. FlatPark
+packages the official release DEBs as Flatpak extra-data.
+
+FlatPark records Bellbird as developer-approved in its
+[upstream approvals](https://flatpark.org/docs/reference/upstream-approvals/).
 
 The files in `packaging/flatpark/` describe a package that downloads the official
 Debian release for each architecture. The generated entry copies the project's
@@ -75,21 +84,28 @@ The release workflow notifies FlatPark after publishing the matching Debian
 assets. To prepare the entry locally for inspection, download those exact files.
 
 ```sh
-gh release download v0.6.0 -R diegopn/bellbird --pattern 'Bellbird-0.6.0-*.deb' --dir /tmp/bellbird-debs
+gh release download v0.6.1 -R diegopn/bellbird --pattern 'Bellbird-0.6.1-*.deb' --dir /tmp/bellbird-debs
 python3 scripts/prepare-flatpark.py \
-  --amd64 /tmp/bellbird-debs/Bellbird-0.6.0-amd64.deb \
-  --arm64 /tmp/bellbird-debs/Bellbird-0.6.0-arm64.deb
+  --amd64 /tmp/bellbird-debs/Bellbird-0.6.1-amd64.deb \
+  --arm64 /tmp/bellbird-debs/Bellbird-0.6.1-arm64.deb
 ```
 
 The script requires Python 3.11 or newer, `ar` and, for zstd-compressed packages,
 `zstd`. It checks the package name, version, architecture and embedded desktop
 metadata, then records each package's size and SHA-256. The default output is
-`target/flatpark/registry/io.github.diegopn.Bellbird/`. CI candidates use build
-artifacts for testing. Regenerate from the final release assets before submitting
-because their hashes can differ.
+`target/flatpark/registry/io.github.diegopn.Bellbird/`. CI candidates use the
+same DEBs uploaded to the release and check the manifest and extraction for
+both architectures. Regenerate from the public release assets before submitting
+a registry change, so the checksums match the files users download.
+
+The publish action notifies FlatPark of new releases. FlatPark also checks for
+releases on a schedule if the notification fails. Changes to the wrapper,
+manifest permissions or listing metadata need a separate change in the
+[FlatPark registry](https://github.com/flatpark/flatpark/tree/main/registry/io.github.diegopn.Bellbird).
+The generated candidate contains the files for that change.
 
 Before opening a FlatPark pull request, build and install the candidate using
-[the FlatPark testing instructions](https://flatpark.org/docs/packagers/submitting/).
+[the FlatPark submission instructions](https://flatpark.org/docs/packagers/submitting/).
 Check the file chooser, conversion, template selection and export in the
 sandbox. Follow FlatPark's current requirements for developer approval and
 review. Submission and approval are separate from preparing the files.
@@ -107,8 +123,8 @@ after authenticating:
 
 ```sh
 snapcraft register bellbird
-snapcraft upload Bellbird-0.6.0-amd64.snap --release=stable
-snapcraft upload Bellbird-0.6.0-arm64.snap --release=stable
+snapcraft upload Bellbird-0.6.1-amd64.snap --release=stable
+snapcraft upload Bellbird-0.6.1-arm64.snap --release=stable
 ```
 
 Review the Store listing in the publisher dashboard. Use `snapcraft
@@ -123,7 +139,8 @@ screenshots separately from the project manifest. The featured banner is
 Update the Cargo version and matching AppStream and citation versions, then
 merge into `main`. Desktop packages builds and checks both architectures before
 creating the GitHub release and publishing to the configured destinations.
-An ordinary `develop` push only creates test artifacts.
+An ordinary `develop` push only creates test artifacts. When the Microsoft
+Store identity variables are present, the test MSIX packages use that identity.
 
 If a store submission fails, rerun the failed jobs in the original workflow.
 Check the store dashboards for certification status. Existing Linux users need

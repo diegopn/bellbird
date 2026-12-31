@@ -102,7 +102,31 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     application
         .register(None::<&gtk::gio::Cancellable>)
         .expect("test application should register");
-    let views = super::window::build_window_for_test(&application);
+    let (window_weak, buffer_weak, gutter_weak) = exercise_gtk_window(&application);
+    application.quit();
+    drain_main_context();
+    assert!(
+        window_weak.upgrade().is_none(),
+        "closed window should be released"
+    );
+    assert!(
+        buffer_weak.upgrade().is_none(),
+        "output buffer should be released"
+    );
+    assert!(
+        gutter_weak.upgrade().is_none(),
+        "line gutter should be released"
+    );
+}
+
+fn exercise_gtk_window(
+    application: &adw::Application,
+) -> (
+    gtk::glib::WeakRef<adw::ApplicationWindow>,
+    gtk::glib::WeakRef<gtk::TextBuffer>,
+    gtk::glib::WeakRef<gtk::Widget>,
+) {
+    let views = super::window::build_window_for_test(application);
     let window = views.window.upgrade().expect("window should be alive");
     let stack = views.stack.upgrade().expect("stack should be alive");
     assert_eq!(stack.visible_child_name().as_deref(), Some("import"));
@@ -278,7 +302,10 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     ));
     fs::write(&latex_path, latex_source).expect("write existing LaTeX fixture");
     let generation_before_replacement = views.state.borrow().import_generation;
+    let previous_import = views.state.borrow().import_cancelled.clone();
     super::import::begin_import(path.clone(), &views);
+    assert!(previous_import.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(views.state.borrow().output.capacity(), 0);
     assert!(super::landing::handle_file_drop_for_test(
         &latex_path,
         &views
@@ -350,8 +377,15 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(latex_path);
     let _ = fs::remove_file(invalid_path);
+    let window_weak = window.downgrade();
+    let buffer_weak = views.code_buffer.clone();
+    let gutter_weak = find_widget_with_css_class(window.upcast_ref(), "line-number-gutter")
+        .expect("line gutter should be alive")
+        .downgrade();
+    let pending_import = views.state.borrow().import_cancelled.clone();
     window.close();
-    application.quit();
+    assert!(pending_import.load(std::sync::atomic::Ordering::Relaxed));
+    (window_weak, buffer_weak, gutter_weak)
 }
 
 fn find_drop_target(widget: &gtk::Widget) -> Option<gtk::DropTarget> {

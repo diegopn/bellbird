@@ -89,6 +89,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.1" date="2026-12-31" type="stable">
+      <url type="details">https://github.com/diegopn/bellbird/releases/tag/v0.6.1</url>
+      <description>
+        <p>Release DEB and RPM packages include signed repository configuration so system update tools can discover future releases. Updates release packaging for Linux, Windows, and Snap.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-29" type="stable">
       <url type="details">https://github.com/diegopn/bellbird/releases/tag/v0.6.0</url>
       <description>

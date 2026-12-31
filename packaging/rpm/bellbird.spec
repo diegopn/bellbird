@@ -1,3 +1,6 @@
+# The release binary is built before rpmbuild and has no debug source files.
+%global debug_package %{nil}
+
 Name:           bellbird
 Version:        %{bellbird_version}
 Release:        1%{?dist}

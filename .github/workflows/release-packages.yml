@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-packages-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   quality:
     uses: ./.github/workflows/ci.yml
@@ -31,6 +35,8 @@ jobs:
       release_tag: ${{ steps.version.outputs.release_tag }}
       repository_key: ${{ steps.signing.outputs.repository_key }}
       publish_release: ${{ steps.version.outputs.publish_release }}
+      publish_snap: ${{ steps.version.outputs.publish_snap }}
+      publish_microsoft: ${{ steps.version.outputs.publish_microsoft }}
     steps:
       - uses: actions/checkout@v4
       - id: version
@@ -54,6 +60,8 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
           publish=false
+          publish_snap=false
+          publish_microsoft=false
           error=$(mktemp)
           trap 'rm -f "$error"' EXIT
           if [[ "$AUTO_RELEASE" == true ]]; then
@@ -80,9 +88,22 @@ jobs:
           fi
           if [[ "$publish" == true ]]; then
             [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Publish from main only"; exit 1; }
-            for name in SNAP_TOKEN AZURE_TENANT AZURE_CLIENT AZURE_SECRET SELLER STORE_PRODUCT STORE_IDENTITY STORE_PUBLISHER STORE_DISPLAY; do
-              [[ -n "${!name}" ]] || { echo "::error::Missing store configuration: $name"; exit 1; }
-            done
+            missing=()
+            [[ -n "$SNAP_TOKEN" ]] || missing+=(SNAPCRAFT_STORE_CREDENTIALS)
+            [[ -n "$AZURE_TENANT" ]] || missing+=(AZURE_AD_TENANT_ID)
+            [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
+            [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
+            [[ -n "$SELLER" ]] || missing+=(SELLER_ID)
+            [[ -n "$STORE_PRODUCT" ]] || missing+=(MSSTORE_PRODUCT_ID)
+            [[ -n "$STORE_IDENTITY" ]] || missing+=(MSSTORE_PACKAGE_IDENTITY)
+            [[ -n "$STORE_PUBLISHER" ]] || missing+=(MSSTORE_PUBLISHER)
+            [[ -n "$STORE_DISPLAY" ]] || missing+=(MSSTORE_PUBLISHER_DISPLAY)
+            if (( ${#missing[@]} )); then
+              printf '::error::Missing release configuration: %s\n' "${missing[@]}"
+              exit 1
+            fi
+            publish_snap=true
+            publish_microsoft=true
             if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"${error:-/dev/null}"); then
               [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
               [[ "$tag" != "$latest" && "$(printf '%s\n%s\n' "$tag" "$latest" | sort -V | tail -1)" == "$tag" ]] || {
@@ -95,6 +116,8 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "publish_release=$publish" >> "$GITHUB_OUTPUT"
+          echo "publish_snap=$publish_snap" >> "$GITHUB_OUTPUT"
+          echo "publish_microsoft=$publish_microsoft" >> "$GITHUB_OUTPUT"
 
       - name: Prepare repository signing key
         id: signing
@@ -180,13 +203,22 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            fedora: 44
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            fedora: 44
+          - arch: x86_64
+            runner: ubuntu-24.04
+            fedora: 45
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            fedora: 45
     runs-on: ${{ matrix.runner }}
-    container: fedora:44
+    container: fedora:${{ matrix.fedora }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
+      FEDORA: ${{ matrix.fedora }}
       REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
     defaults:
       run:
@@ -208,13 +240,14 @@ jobs:
           rpmbuild -bb packaging/rpm/bellbird.spec "${repository_args[@]}" \
             --define "_topdir $RUNNER_TEMP/rpmbuild" \
             --define "bellbird_version $VERSION" \
+            --define "dist .fc$FEDORA" \
             --define "_rpmformat 4" \
             --define "bellbird_source $PWD"
           cp "$RUNNER_TEMP"/rpmbuild/RPMS/"$ARCH"/*.rpm .
           rpm -qp ./*.rpm > /dev/null
       - uses: actions/upload-artifact@v4
         with:
-          name: bellbird-rpm-${{ matrix.arch }}
+          name: bellbird-rpm-fedora-${{ matrix.fedora }}-${{ matrix.arch }}
           path: "*.rpm"
           if-no-files-found: error
 
@@ -259,15 +292,16 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak-builder libarchive-tools zstd
           python3 scripts/prepare-flatpark.py \
             --amd64 "packages/Bellbird-$VERSION-amd64.deb" \
             --arm64 "packages/Bellbird-$VERSION-arm64.deb" \
             --output "candidate/io.github.diegopn.Bellbird"
+          flatpak-builder --show-manifest candidate/io.github.diegopn.Bellbird/io.github.diegopn.Bellbird.yml > /dev/null
           bash -n candidate/io.github.diegopn.Bellbird/resolve-update.sh
           sh -n candidate/io.github.diegopn.Bellbird/apply_extra.sh
           sh -n candidate/io.github.diegopn.Bellbird/bellbird-wrapper
-          sudo apt-get update
-          sudo apt-get install -y libarchive-tools
           for arch in amd64 arm64; do
             extra="$RUNNER_TEMP/flatpark-$arch"
             mkdir -p "$extra"
@@ -325,10 +359,11 @@ jobs:
           STORE_IDENTITY: ${{ vars.MSSTORE_PACKAGE_IDENTITY }}
           STORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
           STORE_DISPLAY: ${{ vars.MSSTORE_PUBLISHER_DISPLAY }}
-          RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
+          PUBLISH_MICROSOFT: ${{ needs.version.outputs.publish_microsoft }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if (!$env:RELEASE_TAG -and !$env:STORE_IDENTITY) {
+          if (!$env:STORE_IDENTITY -or !$env:STORE_PUBLISHER -or !$env:STORE_DISPLAY) {
+            if ($env:PUBLISH_MICROSOFT -eq 'true') { throw 'Store identity is incomplete' }
             $env:STORE_IDENTITY = 'Bellbird.Test'
             $env:STORE_PUBLISHER = 'CN=Bellbird Test'
             $env:STORE_DISPLAY = 'Bellbird Test'
@@ -466,7 +501,7 @@ jobs:
 
   snap-store:
     needs: [version, publish]
-    if: needs.version.outputs.publish_release == 'true'
+    if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_snap == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -504,14 +539,19 @@ jobs:
             jq -e --arg version "${TAG#v}" '(.isDraft | not) and (.isPrerelease | not) and
               ([.assets[].name | select(. == ("Bellbird-" + $version + "-amd64.deb"))] | length == 1) and
               ([.assets[].name | select(. == ("Bellbird-" + $version + "-arm64.deb"))] | length == 1)' > /dev/null
-      - uses: flatpark/publish-action@b67fca1b80b095541bc011967e0a35292bed14d8
+      - id: notify
+        continue-on-error: true
+        uses: flatpark/publish-action@b67fca1b80b095541bc011967e0a35292bed14d8
         with:
           app-id: io.github.diegopn.Bellbird
           tag: ${{ needs.version.outputs.release_tag }}
+      - name: Warn if FlatPark notification failed
+        if: steps.notify.outcome == 'failure'
+        run: echo "::warning::FlatPark notification failed. Its scheduled release checks can still pick up the update."
 
   microsoft-store:
     needs: [version, publish]
-    if: needs.version.outputs.publish_release == 'true'
+    if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_microsoft == 'true'
     runs-on: windows-2022
     steps:
       - name: Check latest release

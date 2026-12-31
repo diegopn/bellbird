@@ -1,6 +1,5 @@
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
 use bellbird::conversion::{self, ImportedFile, ImportedSource, SUPPORTED_EXTENSIONS};
@@ -50,12 +49,15 @@ pub(super) fn open_file_chooser(views: &Views) {
 }
 
 pub(super) fn begin_import(path: std::path::PathBuf, views: &Views) {
-    let generation = {
+    let (generation, cancelled) = {
         let mut state = views.state.borrow_mut();
+        state.import_cancelled.store(true, Ordering::Relaxed);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        state.import_cancelled = cancelled.clone();
         state.import_generation = state.import_generation.wrapping_add(1);
         state.imported = None;
-        state.output.clear();
-        state.import_generation
+        state.output = String::new();
+        (state.import_generation, cancelled)
     };
     if let Some(open_button) = views.open_button.upgrade() {
         open_button.set_visible(true);
@@ -97,17 +99,31 @@ pub(super) fn begin_import(path: std::path::PathBuf, views: &Views) {
         stack.set_visible_child_name("result");
     }
 
-    let (sender, receiver) = mpsc::channel();
-    let _worker = thread::spawn(move || {
-        let _ = sender.send(conversion::import_file(&path));
-    });
+    let template = result::selected_template(views);
     let task_views = views.clone();
-    glib::timeout_add_local(Duration::from_millis(40), move || {
-        if task_views.state.borrow().import_generation != generation {
-            return glib::ControlFlow::Break;
+    glib::MainContext::default().spawn_local(async move {
+        let worker_cancelled = cancelled.clone();
+        let imported = gio::spawn_blocking(move || {
+            if worker_cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+            let imported = conversion::import_file(&path);
+            if worker_cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+            Some(imported.map(|imported| {
+                let rendered = render_imported(&imported, template);
+                (imported, rendered)
+            }))
+        })
+        .await;
+        if cancelled.load(Ordering::Relaxed)
+            || task_views.state.borrow().import_generation != generation
+        {
+            return;
         }
-        match receiver.try_recv() {
-            Ok(Ok(imported)) => {
+        match imported {
+            Ok(Some(Ok((imported, rendered)))) => {
                 if let Some(spinner) = task_views.spinner.upgrade() {
                     spinner.stop();
                     spinner.set_visible(false);
@@ -119,13 +135,17 @@ pub(super) fn begin_import(path: std::path::PathBuf, views: &Views) {
                     template
                         .set_sensitive(result::template_selector_enabled(Some(&imported.source)));
                 }
-                let rendered = render_imported(&imported, result::selected_template(&task_views));
+                let selected = result::selected_template(&task_views);
+                let rendered = if selected == template {
+                    rendered
+                } else {
+                    render_imported(&imported, selected)
+                };
                 task_views.state.borrow_mut().imported = Some(imported);
                 display_imported(&task_views, &rendered);
                 task_views.state.borrow_mut().output = rendered.output;
-                glib::ControlFlow::Break
             }
-            Ok(Err(error)) => {
+            Ok(Some(Err(error))) => {
                 if let Some(spinner) = task_views.spinner.upgrade() {
                     spinner.stop();
                     spinner.set_visible(false);
@@ -142,10 +162,8 @@ pub(super) fn begin_import(path: std::path::PathBuf, views: &Views) {
                     menu_button.set_visible(true);
                 }
                 result::show_toast(&task_views, &error.user_message());
-                glib::ControlFlow::Break
             }
-            Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(mpsc::TryRecvError::Disconnected) => {
+            Err(_) => {
                 if let Some(spinner) = task_views.spinner.upgrade() {
                     spinner.stop();
                     spinner.set_visible(false);
@@ -161,8 +179,8 @@ pub(super) fn begin_import(path: std::path::PathBuf, views: &Views) {
                     menu_button.set_visible(true);
                 }
                 result::show_toast(&task_views, &tr("Conversion failed."));
-                glib::ControlFlow::Break
             }
+            Ok(None) => {}
         }
     });
 }

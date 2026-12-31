@@ -11,10 +11,15 @@ gpg --batch --armor --export "$key" > "$site/bellbird-signing-key.asc"
 shopt -s nullglob
 rpms=("$assets"/*.rpm)
 debs=("$assets"/*.deb)
-test "${#rpms[@]}" -eq 2
+test "${#rpms[@]}" -eq 4
 test "${#debs[@]}" -eq 2
+rpmdb=$(mktemp -d)
+trap 'rm -rf "$rpmdb"' EXIT
+rpm --dbpath "$rpmdb" --initdb
+rpm --dbpath "$rpmdb" --import "$site/bellbird-signing-key.asc"
 for package in "${rpms[@]}"; do
   rpmsign --define "_gpg_name $key" --define "__gpg /usr/bin/gpg" --addsign "$package"
+  rpm --dbpath "$rpmdb" --checksig "$package" | grep -E 'signatures OK'
 done
 for package in "${debs[@]}"; do
   name=$(dpkg-deb -f "$package" Package)
@@ -44,15 +49,21 @@ apt-ftparchive -o APT::FTPArchive::Release::Origin=Bellbird \
   -o APT::FTPArchive::Release::Components=main release . > Release
 gpg --batch --yes --local-user "$key" --clearsign --output InRelease Release
 gpg --batch --yes --local-user "$key" --armor --detach-sign --output Release.gpg Release
+gpg --batch --verify InRelease
+gpg --batch --verify Release.gpg Release
 
-for arch in x86_64 aarch64; do
-  directory="$site/rpm/fedora/44/$arch"
-  mkdir -p "$directory"
-  packages=("$assets"/*."$arch".rpm)
-  test "${#packages[@]}" -eq 1
-  cp "${packages[@]}" "$directory/"
-  createrepo_c "$directory"
-  gpg --batch --yes --local-user "$key" --armor --detach-sign \
-    --output "$directory/repodata/repomd.xml.asc" "$directory/repodata/repomd.xml"
+for fedora in 44 45; do
+  for arch in x86_64 aarch64; do
+    directory="$site/rpm/fedora/$fedora/$arch"
+    mkdir -p "$directory"
+    packages=("$assets"/bellbird-*".fc$fedora.$arch.rpm")
+    test "${#packages[@]}" -eq 1
+    test "$(rpm -qp --queryformat '%{NAME} %{RELEASE} %{ARCH}' "${packages[0]}")" = "bellbird 1.fc$fedora $arch"
+    cp "${packages[0]}" "$directory/"
+    createrepo_c "$directory"
+    gpg --batch --yes --local-user "$key" --armor --detach-sign \
+      --output "$directory/repodata/repomd.xml.asc" "$directory/repodata/repomd.xml"
+    gpg --batch --verify "$directory/repodata/repomd.xml.asc" "$directory/repodata/repomd.xml"
+  done
 done
 printf 'Bellbird package repositories\n' > "$site/index.html"

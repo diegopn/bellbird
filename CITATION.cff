@@ -10,5 +10,5 @@ authors:
 abstract: "Bellbird is an offline GNOME app for converting documents into structured LaTeX."
 type: software
 license: "GPL-3.0-or-later"
-version: "0.6.0"
+version: "0.6.1"
 repository-code: "https://github.com/diegopn/bellbird"

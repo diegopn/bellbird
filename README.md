@@ -14,6 +14,11 @@
   <a href="https://diegopn.github.io/bellbird-site/manual/">User manual</a>
 </p>
 
+<p align="center">
+  <a href="https://snapcraft.io/bellbird">Snap Store</a> ·
+  <a href="https://flatpark.org/apps/io.github.diegopn.Bellbird/">FlatPark</a> ·
+  <a href="https://apps.microsoft.com/search?query=Bellbird">Search Microsoft Store for Bellbird</a>
+</p>
 
 <p align="center">
   <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white"></a>
@@ -45,18 +50,21 @@ Tagged releases include packages for the following systems and architectures.
 Download the matching file from the [latest release](https://github.com/diegopn/bellbird/releases/latest).
 
 - Install DEB with `sudo apt install ./FILE.deb` or RPM with `sudo dnf install ./FILE.rpm`.
+- For RPM, match the `.fc44` or `.fc45` filename to your Fedora release.
 - Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
 - On Windows, download and run the EXE installer for your architecture.
 
-Release DEB and RPM packages add Bellbird's signed package repository.
-After installation, system update tools can discover new versions. Older
-installations need to install a new release package once to enable updates.
-The RPM repository currently targets Fedora 44.
+The published 0.6.0 DEB and RPM packages do not include the update repository configuration.
+The release workflow adds Bellbird's signing key and repository configuration to
+new release packages. Once the signed repositories are published, APT and DNF can
+discover updates through the system's update tools. Automatic installation
+depends on system settings. The RPM repository targets Fedora 44 and 45.
 
-Desktop packages builds RPM, DEB, Snap and Windows installers for x86_64 and
-ARM64. A new Cargo version merged into `main` triggers publication to GitHub
-Releases, the signed Linux repositories, Snap Store, FlatPark and Microsoft
-Store. Builds on `develop` produce test artifacts.
+The Desktop packages workflow builds RPM, DEB, Snap and Windows installers for
+x86_64 and ARM64. Builds on `develop` produce test artifacts. An unreleased Cargo
+version pushed to `main` publishes to GitHub Releases and the signed Linux
+repositories. FlatPark uses the release DEBs. Snap Store and Microsoft Store
+credentials must be configured before publication starts.
 
 Store publication requires the account credentials and listing details described
 in [packaging](packaging/README.md). Store review times vary.

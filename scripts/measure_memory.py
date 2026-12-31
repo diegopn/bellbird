@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import re
+import resource
 import subprocess
 import sys
 import time
@@ -55,6 +56,7 @@ def probe_workload(command: list[str]) -> str:
 
 def sample_run(command: list[str], run_number: int, interval_seconds: float) -> dict[str, int | float | str]:
     started = time.monotonic()
+    usage_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     last_status = None
     max_sampled_rss = 0
@@ -70,6 +72,10 @@ def sample_run(command: list[str], run_number: int, interval_seconds: float) -> 
         output, _ = output_future.result()
 
     elapsed_ms = (time.monotonic() - started) * 1_000.0
+    usage_after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    cpu_ms = (
+        usage_after.ru_utime + usage_after.ru_stime - usage_before.ru_utime - usage_before.ru_stime
+    ) * 1_000.0
     if process.returncode != 0:
         raise RuntimeError(f"probe exited {process.returncode}: {output.strip()}")
     probe_metrics = parse_probe_output(output)
@@ -84,6 +90,7 @@ def sample_run(command: list[str], run_number: int, interval_seconds: float) -> 
         "vmhwm_kb": final_status["hwm_kb"],
         "settled_rss_kb": last_status["rss_kb"] if last_status else final_status["rss_kb"],
         "elapsed_ms": round(elapsed_ms, 3),
+        "cpu_ms": round(cpu_ms, 3),
         **probe_metrics,
     }
 
@@ -115,6 +122,7 @@ def main() -> None:
         "vmhwm_kb",
         "settled_rss_kb",
         "elapsed_ms",
+        "cpu_ms",
         "import_ms",
         "render_ms",
         "output_bytes",
