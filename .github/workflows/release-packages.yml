@@ -14,6 +14,11 @@ on:
         required: false
         default: false
         type: boolean
+      microsoft_only:
+        description: Submit an already published release to Microsoft Store only
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -37,6 +42,7 @@ jobs:
       publish_release: ${{ steps.version.outputs.publish_release }}
       publish_snap: ${{ steps.version.outputs.publish_snap }}
       publish_microsoft: ${{ steps.version.outputs.publish_microsoft }}
+      microsoft_only: ${{ steps.version.outputs.microsoft_only }}
     steps:
       - uses: actions/checkout@v4
       - id: version
@@ -44,6 +50,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           AUTO_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           PUBLISH: ${{ inputs.publish_release }}
+          MICROSOFT_ONLY: ${{ inputs.microsoft_only }}
+          MICROSOFT_ENABLED: ${{ vars.MSSTORE_PUBLISH_ENABLED }}
           GH_TOKEN: ${{ github.token }}
           SNAP_TOKEN: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
           AZURE_TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
@@ -65,7 +73,17 @@ jobs:
           publish_microsoft=false
           error=$(mktemp)
           trap 'rm -f "$error"' EXIT
-          if [[ "$AUTO_RELEASE" == true ]]; then
+          if [[ "$MICROSOFT_ONLY" == true ]]; then
+            [[ "$PUBLISH" != true && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$tag" ) && "$RELEASE_TAG" == "$tag" ]] || {
+              echo "::error::Microsoft-only submission requires the release tag or matching main"; exit 1;
+            }
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$tag" ]] || {
+              echo "::error::Microsoft submission requires the latest published release"; exit 1;
+            }
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]] || {
+              echo "::error::Run Microsoft-only submission from the commit tagged $tag"; exit 1;
+            }
+          elif [[ "$AUTO_RELEASE" == true ]]; then
             if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>"$error"); then
               if [[ "$(jq -r .draft <<< "$release")" != true ]]; then
                 echo "Version $tag is already published."
@@ -87,27 +105,35 @@ jobs:
             echo "Release tag must match Cargo.toml: $tag" >&2
             exit 1
           fi
-          if [[ "$publish" == true ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo "Publish from main only"; exit 1; }
+          if [[ "$publish" == true || "$MICROSOFT_ONLY" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main || ( "$MICROSOFT_ONLY" == true && "$GITHUB_REF" == "refs/tags/$tag" ) ]] || {
+              echo "Publish from main only"; exit 1;
+            }
             missing=()
-            [[ -n "$SNAP_TOKEN" ]] || missing+=(SNAPCRAFT_STORE_CREDENTIALS)
-            [[ -n "$AZURE_TENANT" ]] || missing+=(AZURE_AD_TENANT_ID)
-            [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
-            [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
-            [[ -n "$SELLER" ]] || missing+=(SELLER_ID)
-            [[ -n "$SITE_TOKEN" ]] || missing+=(BELLBIRD_SITE_TOKEN)
             [[ -n "$STORE_PRODUCT" ]] || missing+=(MSSTORE_PRODUCT_ID)
             [[ -n "$STORE_IDENTITY" ]] || missing+=(MSSTORE_PACKAGE_IDENTITY)
             [[ -n "$STORE_PUBLISHER" ]] || missing+=(MSSTORE_PUBLISHER)
             [[ -n "$STORE_DISPLAY" ]] || missing+=(MSSTORE_PUBLISHER_DISPLAY)
+            if [[ "$MICROSOFT_ONLY" == true || "$MICROSOFT_ENABLED" == true ]]; then
+              [[ -n "$AZURE_TENANT" ]] || missing+=(AZURE_AD_TENANT_ID)
+              [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
+              [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
+              [[ -n "$SELLER" ]] || missing+=(SELLER_ID)
+              publish_microsoft=true
+            fi
+            if [[ "$publish" == true ]]; then
+              [[ -n "$SNAP_TOKEN" ]] || missing+=(SNAPCRAFT_STORE_CREDENTIALS)
+              [[ -n "$SITE_TOKEN" ]] || missing+=(BELLBIRD_SITE_TOKEN)
+            fi
             if (( ${#missing[@]} )); then
               printf '::error::Missing release configuration: %s\n' "${missing[@]}"
               exit 1
             fi
             [[ "$STORE_PRODUCT" =~ ^[A-Z0-9]{12}$ ]] || { echo "::error::Invalid Microsoft Store ID"; exit 1; }
+          fi
+          if [[ "$publish" == true ]]; then
             GH_TOKEN="$SITE_TOKEN" python3 scripts/sync-site-release.py "$tag" "$STORE_PRODUCT" --check
             publish_snap=true
-            publish_microsoft=true
             if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"${error:-/dev/null}"); then
               [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
               [[ "$tag" != "$latest" && "$(printf '%s\n%s\n' "$tag" "$latest" | sort -V | tail -1)" == "$tag" ]] || {
@@ -117,11 +143,13 @@ jobs:
               echo "::error::Cannot check latest release"; exit 1
             fi
           fi
+          if [[ "$MICROSOFT_ONLY" == true ]]; then RELEASE_TAG=""; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "publish_release=$publish" >> "$GITHUB_OUTPUT"
           echo "publish_snap=$publish_snap" >> "$GITHUB_OUTPUT"
           echo "publish_microsoft=$publish_microsoft" >> "$GITHUB_OUTPUT"
+          echo "microsoft_only=${MICROSOFT_ONLY:-false}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare repository signing key
         id: signing
@@ -576,15 +604,19 @@ jobs:
         run: echo "::warning::FlatPark notification failed. Its scheduled release checks can still pick up the update."
 
   microsoft-store:
-    needs: [version, publish]
-    if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_microsoft == 'true'
+    needs: [quality, version, windows, publish]
+    if: >-
+      ${{ !cancelled() && needs.quality.result == 'success' && needs.version.result == 'success' &&
+          needs.windows.result == 'success' && needs.version.outputs.publish_microsoft == 'true' &&
+          (needs.publish.result == 'success' ||
+          (needs.publish.result == 'skipped' && needs.version.outputs.microsoft_only == 'true')) }}
     runs-on: windows-2022
     steps:
       - name: Check latest release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.release_tag }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
           if ($LASTEXITCODE -ne 0 -or $latest -ne $env:TAG) { throw 'Release is no longer current' }

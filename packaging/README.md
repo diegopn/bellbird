@@ -46,13 +46,13 @@ the Bellbird repository appears in the system package manager.
 
 ## Store and site credentials
 
-Set these GitHub Actions secrets before merging a new version. The release
-stops before publication if any store configuration is missing. Linux
-repository publication also requires the signing key.
+Set the GitHub Actions secrets for the destinations being published. The release
+stops before publication if required configuration is missing. Linux repository
+publication also requires the signing key.
 
 - `SNAPCRAFT_STORE_CREDENTIALS` with permission to upload Bellbird snaps.
 - `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
-  `AZURE_AD_APPLICATION_SECRET` and `SELLER_ID` for Microsoft Partner Center.
+  `AZURE_AD_APPLICATION_SECRET` and `SELLER_ID` when submitting to Microsoft Store.
 - `BELLBIRD_SITE_TOKEN` with Contents and Pull requests read and write access
   to `diegopn/bellbird-site` only. The account must be allowed to merge pull
   requests into `main` under the site's branch rules.
@@ -62,6 +62,13 @@ Set repository variables `MSSTORE_PRODUCT_ID`, `MSSTORE_PACKAGE_IDENTITY`,
 Bellbird listing. The Microsoft account must authorize the application to
 submit updates. The Snap name must be registered to the publishing account.
 FlatPark notifications require an existing listing linked to the upstream repository.
+
+Microsoft submissions are disabled by default. Once the initial Store
+certification finishes and the credentials are ready, run **Desktop packages**
+from the published version tag with `release_tag` set to that tag and
+`microsoft_only` enabled. This submits only to Microsoft Store. Set the
+repository variable `MSSTORE_PUBLISH_ENABLED` to `true` to include Microsoft
+submissions automatically in future releases.
 
 After the GitHub release, the workflow deploys signed Linux repositories,
 updates the site's version and download links through a pull request, notifies
