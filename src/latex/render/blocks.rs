@@ -1,6 +1,6 @@
 use crate::document::{Block, Inline};
 use crate::latex::LatexTemplate;
-use crate::latex::escape_latex;
+use crate::latex::{escape_latex, escape_latex_into};
 
 use super::inline::{FootnoteNumbers, render_inlines, render_inlines_with_context};
 
@@ -26,7 +26,12 @@ pub(super) fn render_blocks(
                 ));
             }
             Block::Paragraph(content) => {
-                output.push_str(&render_inlines(content, footnote_numbers));
+                if let [Inline::Text(text)] = content.as_slice() {
+                    output.reserve(text.len().saturating_add(2));
+                    escape_latex_into(text, output);
+                } else {
+                    output.push_str(&render_inlines(content, footnote_numbers));
+                }
                 output.push_str("\n\n");
             }
             Block::List {

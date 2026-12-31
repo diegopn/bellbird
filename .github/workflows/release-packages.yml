@@ -3,17 +3,29 @@ name: Desktop packages
 on:
   push:
     branches: [develop, main]
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
         description: Existing release tag to attach packages to (leave empty for a test build)
         required: false
         type: string
+      publish_release:
+        description: Publish the draft after all packages pass
+        required: false
+        default: false
+        type: boolean
+      microsoft_only:
+        description: Submit an already published release to Microsoft Store only
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
+
+concurrency:
+  group: desktop-packages-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   quality:
@@ -21,54 +33,147 @@ jobs:
 
   version:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.version.outputs.release_tag }}
+      repository_key: ${{ steps.signing.outputs.repository_key }}
+      publish_release: ${{ steps.version.outputs.publish_release }}
+      publish_snap: ${{ steps.version.outputs.publish_snap }}
+      publish_microsoft: ${{ steps.version.outputs.publish_microsoft }}
+      microsoft_only: ${{ steps.version.outputs.microsoft_only }}
     steps:
       - uses: actions/checkout@v4
       - id: version
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
-          PUBLISH_PACKAGES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-packages]') }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          AUTO_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          PUBLISH: ${{ inputs.publish_release }}
+          MICROSOFT_ONLY: ${{ inputs.microsoft_only }}
+          MICROSOFT_ENABLED: ${{ vars.MSSTORE_PUBLISH_ENABLED }}
           GH_TOKEN: ${{ github.token }}
+          SNAP_TOKEN: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          AZURE_TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER: ${{ secrets.SELLER_ID }}
+          SITE_TOKEN: ${{ secrets.BELLBIRD_SITE_TOKEN }}
+          STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+          STORE_IDENTITY: ${{ vars.MSSTORE_PACKAGE_IDENTITY }}
+          STORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
+          STORE_DISPLAY: ${{ vars.MSSTORE_PUBLISHER_DISPLAY }}
         run: |
+          set -euo pipefail
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          if [[ "$PUBLISH_PACKAGES" == true ]]; then RELEASE_TAG="v$version"; fi
-          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then
-            echo "Release tag must match Cargo.toml: v$version" >&2
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          publish=false
+          publish_snap=false
+          publish_microsoft=false
+          error=$(mktemp)
+          trap 'rm -f "$error"' EXIT
+          if [[ "$MICROSOFT_ONLY" == true ]]; then
+            [[ "$PUBLISH" != true && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$tag" ) && "$RELEASE_TAG" == "$tag" ]] || {
+              echo "::error::Microsoft-only submission requires the release tag or matching main"; exit 1;
+            }
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" == "$tag" ]] || {
+              echo "::error::Microsoft submission requires the latest published release"; exit 1;
+            }
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]] || {
+              echo "::error::Run Microsoft-only submission from the commit tagged $tag"; exit 1;
+            }
+          elif [[ "$AUTO_RELEASE" == true ]]; then
+            if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>"$error"); then
+              if [[ "$(jq -r .draft <<< "$release")" != true ]]; then
+                echo "Version $tag is already published."
+              else
+                RELEASE_TAG="$tag"
+                publish=true
+              fi
+            elif grep -q 'HTTP 404' "$error"; then
+              RELEASE_TAG="$tag"
+              publish=true
+            else
+              cat "$error" >&2
+              exit 1
+            fi
+          elif [[ "$PUBLISH" == true && -n "$RELEASE_TAG" ]]; then
+            publish=true
+          fi
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$tag" ]]; then
+            echo "Release tag must match Cargo.toml: $tag" >&2
             exit 1
           fi
-          if [[ -n "$RELEASE_TAG" ]]; then
-            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          if [[ "$publish" == true || "$MICROSOFT_ONLY" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main || ( "$MICROSOFT_ONLY" == true && "$GITHUB_REF" == "refs/tags/$tag" ) ]] || {
+              echo "Publish from main only"; exit 1;
+            }
+            missing=()
+            [[ -n "$STORE_PRODUCT" ]] || missing+=(MSSTORE_PRODUCT_ID)
+            [[ -n "$STORE_IDENTITY" ]] || missing+=(MSSTORE_PACKAGE_IDENTITY)
+            [[ -n "$STORE_PUBLISHER" ]] || missing+=(MSSTORE_PUBLISHER)
+            [[ -n "$STORE_DISPLAY" ]] || missing+=(MSSTORE_PUBLISHER_DISPLAY)
+            if [[ "$MICROSOFT_ONLY" == true || "$MICROSOFT_ENABLED" == true ]]; then
+              [[ -n "$AZURE_TENANT" ]] || missing+=(AZURE_AD_TENANT_ID)
+              [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
+              [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
+              [[ -n "$SELLER" ]] || missing+=(SELLER_ID)
+              publish_microsoft=true
+            fi
+            if [[ "$publish" == true ]]; then
+              [[ -n "$SNAP_TOKEN" ]] || missing+=(SNAPCRAFT_STORE_CREDENTIALS)
+              [[ -n "$SITE_TOKEN" ]] || missing+=(BELLBIRD_SITE_TOKEN)
+            fi
+            if (( ${#missing[@]} )); then
+              printf '::error::Missing release configuration: %s\n' "${missing[@]}"
+              exit 1
+            fi
+            [[ "$STORE_PRODUCT" =~ ^[A-Z0-9]{12}$ ]] || { echo "::error::Invalid Microsoft Store ID"; exit 1; }
           fi
+          if [[ "$publish" == true ]]; then
+            GH_TOKEN="$SITE_TOKEN" python3 scripts/sync-site-release.py "$tag" "$STORE_PRODUCT" --check
+            publish_snap=true
+            if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"${error:-/dev/null}"); then
+              [[ "$latest" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              [[ "$tag" != "$latest" && "$(printf '%s\n%s\n' "$tag" "$latest" | sort -V | tail -1)" == "$tag" ]] || {
+                echo "::error::Release must be newer than $latest"; exit 1;
+              }
+            elif ! grep -q 'HTTP 404' "${error:-/dev/null}"; then
+              echo "::error::Cannot check latest release"; exit 1
+            fi
+          fi
+          if [[ "$MICROSOFT_ONLY" == true ]]; then RELEASE_TAG=""; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "publish_release=$publish" >> "$GITHUB_OUTPUT"
+          echo "publish_snap=$publish_snap" >> "$GITHUB_OUTPUT"
+          echo "publish_microsoft=$publish_microsoft" >> "$GITHUB_OUTPUT"
+          echo "microsoft_only=${MICROSOFT_ONLY:-false}" >> "$GITHUB_OUTPUT"
 
-  flatpak:
-    needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x86_64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v4
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
-        with:
-          manifest-path: flatpak/io.github.diegopn.Bellbird.yml
-          bundle: Bellbird-${{ needs.version.outputs.version }}-${{ matrix.arch }}.flatpak
-          artifact-name: bellbird-flatpak-${{ matrix.arch }}
-          arch: ${{ matrix.arch }}
-          upload-artifact: true
+      - name: Prepare repository signing key
+        id: signing
+        if: steps.version.outputs.release_tag != ''
+        env:
+          SIGNING_KEY: ${{ secrets.LINUX_REPOSITORY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY" || { echo "::error::Missing LINUX_REPOSITORY_SIGNING_KEY"; exit 1; }
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          key=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1 == "fpr" {print $10; exit}')
+          test -n "$key"
+          printf 'Bellbird signing check\n' > "$GNUPGHOME/check"
+          gpg --batch --pinentry-mode loopback --passphrase '' --local-user "$key" --detach-sign --output "$GNUPGHOME/check.sig" "$GNUPGHOME/check"
+          gpg --batch --verify "$GNUPGHOME/check.sig" "$GNUPGHOME/check"
+          public_key=$(gpg --batch --armor --export "$key" | base64 -w0)
+          test -n "$public_key"
+          echo "repository_key=$public_key" >> "$GITHUB_OUTPUT"
 
-  deb-appimage:
+  deb:
     needs: version
     strategy:
       fail-fast: false
@@ -85,6 +190,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
       DEB_ARCH: ${{ matrix.deb_arch }}
+      REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
       BELLBIRD_LOCALE_DIR: ${{ github.workspace }}/target/package-locale
     steps:
       - uses: actions/checkout@v4
@@ -101,21 +207,24 @@ jobs:
           stage="$RUNNER_TEMP/deb"
           bash scripts/install-linux.sh "$stage" "$BELLBIRD_LOCALE_DIR"
           mkdir -p "$stage/DEBIAN" debian
-          printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Offline document to LaTeX converter\n' > debian/control
+          if [[ -n "$REPOSITORY_KEY" ]]; then
+            install -d "$stage/usr/share/keyrings" "$stage/etc/apt/sources.list.d"
+            printf '%s' "$REPOSITORY_KEY" | base64 -d > "$stage/usr/share/keyrings/bellbird-archive-keyring.asc"
+            install -m644 packaging/linux/bellbird.sources "$stage/etc/apt/sources.list.d/bellbird.sources"
+            printf '/etc/apt/sources.list.d/bellbird.sources\n' > "$stage/DEBIAN/conffiles"
+          fi
+          printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Document to LaTeX converter for GNOME\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e target/release/bellbird | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
-          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s\nDescription: Offline document to LaTeX converter\n' \
+          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s\n' \
             "$VERSION" "$DEB_ARCH" "$depends" > "$stage/DEBIAN/control"
+          python3 scripts/check-store-metadata.py --debian >> "$stage/DEBIAN/control"
           dpkg-deb --build --root-owner-group "$stage" "Bellbird-$VERSION-$DEB_ARCH.deb"
           dpkg-deb --info "Bellbird-$VERSION-$DEB_ARCH.deb" > /dev/null
-      - name: Package AppImage
-        run: bash scripts/package-appimage.sh "$ARCH" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
-          name: bellbird-deb-appimage-${{ matrix.arch }}
-          path: |
-            Bellbird-*.deb
-            Bellbird-*.AppImage
+          name: bellbird-deb-${{ matrix.arch }}
+          path: Bellbird-*.deb
           if-no-files-found: error
 
   rpm:
@@ -126,13 +235,23 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            fedora: 44
           - arch: aarch64
             runner: ubuntu-24.04-arm
+            fedora: 44
+          - arch: x86_64
+            runner: ubuntu-24.04
+            fedora: 45
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            fedora: 45
     runs-on: ${{ matrix.runner }}
-    container: fedora:44
+    container: fedora:${{ matrix.fedora }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
+      FEDORA: ${{ matrix.fedora }}
+      REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
     defaults:
       run:
         shell: bash
@@ -145,15 +264,22 @@ jobs:
           test "$(uname -m)" = "$ARCH"
           export BELLBIRD_LOCALE_DIR="$PWD/target/package-locale"
           cargo build --locked --release
-          rpmbuild -bb packaging/rpm/bellbird.spec \
+          repository_args=()
+          if [[ -n "$REPOSITORY_KEY" ]]; then
+            printf '%s' "$REPOSITORY_KEY" | base64 -d > "$RUNNER_TEMP/bellbird.asc"
+            repository_args=(--define "bellbird_repository 1" --define "bellbird_repository_key $RUNNER_TEMP/bellbird.asc")
+          fi
+          rpmbuild -bb packaging/rpm/bellbird.spec "${repository_args[@]}" \
             --define "_topdir $RUNNER_TEMP/rpmbuild" \
             --define "bellbird_version $VERSION" \
+            --define "dist .fc$FEDORA" \
+            --define "_rpmformat 4" \
             --define "bellbird_source $PWD"
           cp "$RUNNER_TEMP"/rpmbuild/RPMS/"$ARCH"/*.rpm .
           rpm -qp ./*.rpm > /dev/null
       - uses: actions/upload-artifact@v4
         with:
-          name: bellbird-rpm-${{ matrix.arch }}
+          name: bellbird-rpm-fedora-${{ matrix.fedora }}-${{ matrix.arch }}
           path: "*.rpm"
           if-no-files-found: error
 
@@ -182,6 +308,44 @@ jobs:
         with:
           name: bellbird-snap-${{ matrix.arch }}
           path: Bellbird-*.snap
+          if-no-files-found: error
+
+  flatpark-candidate:
+    needs: [version, deb]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bellbird-deb-*
+          path: packages
+          merge-multiple: true
+      - name: Prepare FlatPark candidate
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak-builder libarchive-tools zstd
+          python3 scripts/prepare-flatpark.py \
+            --amd64 "packages/Bellbird-$VERSION-amd64.deb" \
+            --arm64 "packages/Bellbird-$VERSION-arm64.deb" \
+            --output "candidate/io.github.diegopn.Bellbird"
+          flatpak-builder --show-manifest candidate/io.github.diegopn.Bellbird/io.github.diegopn.Bellbird.yml > /dev/null
+          bash -n candidate/io.github.diegopn.Bellbird/resolve-update.sh
+          sh -n candidate/io.github.diegopn.Bellbird/apply_extra.sh
+          sh -n candidate/io.github.diegopn.Bellbird/bellbird-wrapper
+          for arch in amd64 arm64; do
+            extra="$RUNNER_TEMP/flatpark-$arch"
+            mkdir -p "$extra"
+            cp "packages/Bellbird-$VERSION-$arch.deb" "$extra/bellbird.deb"
+            EXTRA_ROOT="$extra" sh candidate/io.github.diegopn.Bellbird/apply_extra.sh
+            test -x "$extra/app/bin/bellbird"
+          done
+          tar -czf "Bellbird-$VERSION-flatpark-candidate.tar.gz" -C candidate io.github.diegopn.Bellbird
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpark-candidate
+          path: Bellbird-*-flatpark-candidate.tar.gz
           if-no-files-found: error
 
   windows:
@@ -220,6 +384,37 @@ jobs:
           export BELLBIRD_LOCALE_DIR="$(cygpath -w "$PWD/target/package-locale")"
           cargo build --locked --release
           bash scripts/package-windows.sh "Bellbird-$ARCH-stage"
+      - name: Prepare Windows Store package
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          STORE_IDENTITY: ${{ vars.MSSTORE_PACKAGE_IDENTITY }}
+          STORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
+          STORE_DISPLAY: ${{ vars.MSSTORE_PUBLISHER_DISPLAY }}
+          PUBLISH_MICROSOFT: ${{ needs.version.outputs.publish_microsoft }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:STORE_IDENTITY -or !$env:STORE_PUBLISHER -or !$env:STORE_DISPLAY) {
+            if ($env:PUBLISH_MICROSOFT -eq 'true') { throw 'Store identity is incomplete' }
+            $env:STORE_IDENTITY = 'Bellbird.Test'
+            $env:STORE_PUBLISHER = 'CN=Bellbird Test'
+            $env:STORE_DISPLAY = 'Bellbird Test'
+          }
+          $arch = if ($env:ARCH -eq 'x64') { 'x64' } else { 'arm64' }
+          python scripts/prepare-msix.py --source "Bellbird-$env:ARCH-stage" --stage msix-stage --identity $env:STORE_IDENTITY --publisher $env:STORE_PUBLISHER --display $env:STORE_DISPLAY --arch $arch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse -File |
+            Where-Object { $_.FullName -like '*\x64\makeappx.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'MakeAppx not found' }
+          & $makeappx.FullName pack /d (Resolve-Path msix-stage).Path /p "Bellbird-$env:ARCH.msix"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-msix-${{ matrix.arch }}
+          path: Bellbird-*.msix
+          if-no-files-found: error
       - name: Install installer compiler
         shell: pwsh
         run: choco install innosetup --yes --no-progress
@@ -254,79 +449,50 @@ jobs:
           path: Bellbird-*-windows-*-setup.exe
           if-no-files-found: error
 
-  macos:
-    needs: version
-    runs-on: macos-15
-    env:
-      BELLBIRD_VERSION: ${{ needs.version.outputs.version }}
-      BELLBIRD_LOCALE_DIR: ${{ github.workspace }}/target/package-locale
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.92.0
-      - name: Install dependencies
-        run: |
-          test "$(uname -m)" = arm64
-          brew install libadwaita gettext pkgconf dylibbundler adwaita-icon-theme
-          echo "PKG_CONFIG_PATH=$(brew --prefix gettext)/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
-          echo "LIBRARY_PATH=$(brew --prefix gettext)/lib:${LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-      - name: Build application
-        timeout-minutes: 30
-        run: cargo build --locked --release
-      - name: Package application
-        timeout-minutes: 20
-        run: bash scripts/package-macos.sh "$RUNNER_TEMP/Bellbird.app"
-      - name: Create disk image
-        timeout-minutes: 10
-        run: |
-          mkdir -p "$RUNNER_TEMP/dmg"
-          mv "$RUNNER_TEMP/Bellbird.app" "$RUNNER_TEMP/dmg/"
-          ln -s /Applications "$RUNNER_TEMP/dmg/Applications"
-          codesign --verify --deep --strict "$RUNNER_TEMP/dmg/Bellbird.app"
-          hdiutil create -volname Bellbird -srcfolder "$RUNNER_TEMP/dmg" -format UDZO "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
-          hdiutil verify "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
-      - name: Verify application from disk image
-        timeout-minutes: 5
-        run: |
-          mount="$RUNNER_TEMP/bellbird-mount"
-          mkdir -p "$mount"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "Bellbird-$BELLBIRD_VERSION-macos-arm64.dmg"
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/Bellbird.app"
-          codesign --verify --deep --strict "$app"
-          file "$app/Contents/MacOS/bellbird" | grep arm64
-          "$app/Contents/MacOS/bellbird" > "$RUNNER_TEMP/bellbird-startup.log" 2>&1 &
-          pid=$!
-          sleep 15
-          if ! kill -0 "$pid" 2>/dev/null; then
-            cat "$RUNNER_TEMP/bellbird-startup.log"
-            exit 1
-          fi
-          kill "$pid"
-          wait "$pid" || true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bellbird-macos-arm64
-          path: Bellbird-*-macos-arm64.dmg
-          if-no-files-found: error
-
   publish:
     if: needs.version.outputs.release_tag != ''
-    needs: [quality, version, flatpak, deb-appimage, rpm, snap, windows, macos]
+    needs: [quality, version, deb, rpm, snap, flatpark-candidate, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: bellbird-*
           path: dist
           merge-multiple: true
+      - name: Build signed Linux repositories
+        env:
+          SIGNING_KEY: ${{ secrets.LINUX_REPOSITORY_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev rpm createrepo-c gnupg
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$SIGNING_KEY" | gpg --batch --import
+          mkdir -p public
+          bash packaging/linux/repositories.sh dist public
+          cp public/bellbird-signing-key.asc dist/
+      - uses: actions/upload-pages-artifact@v3
+        if: needs.version.outputs.publish_release == 'true'
+        with:
+          path: public
       - name: Attach packages to release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
         run: |
+          if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --draft --generate-notes --title "Bellbird ${RELEASE_TAG#v}"
+          fi
+          test "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
           while IFS= read -r asset; do
             if [[ -n "$asset" ]]; then
               gh release download "$RELEASE_TAG" --pattern "$asset" --dir dist
@@ -334,3 +500,163 @@ jobs:
           done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.name | endswith("-source.tar.gz")) | .name')
           (cd dist && sha256sum * > SHA256SUMS.txt)
           gh release upload "$RELEASE_TAG" dist/* --clobber
+      - name: Publish verified draft
+        if: needs.version.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          test -n "$RELEASE_TAG"
+          gh release edit "$RELEASE_TAG" --draft=false --latest
+
+  pages:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Publish Linux repositories
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+  website:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Update site downloads
+        env:
+          GH_TOKEN: ${{ secrets.BELLBIRD_SITE_TOKEN }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+          STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: python3 scripts/sync-site-release.py "$TAG" "$STORE_PRODUCT"
+
+  snap-store:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_snap == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download and publish Snap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          mkdir dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "Bellbird-*-$ARCH.snap" --dir dist
+          test "$(find dist -name '*.snap' | wc -l)" -eq 1
+          sudo snap install snapcraft --classic
+          snapcraft upload dist/*.snap --release=stable
+
+  flatpark:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets |
+            jq -e --arg version "${TAG#v}" '(.isDraft | not) and (.isPrerelease | not) and
+              ([.assets[].name | select(. == ("Bellbird-" + $version + "-amd64.deb"))] | length == 1) and
+              ([.assets[].name | select(. == ("Bellbird-" + $version + "-arm64.deb"))] | length == 1)' > /dev/null
+      - id: notify
+        continue-on-error: true
+        uses: flatpark/publish-action@b67fca1b80b095541bc011967e0a35292bed14d8
+        with:
+          app-id: io.github.diegopn.Bellbird
+          tag: ${{ needs.version.outputs.release_tag }}
+      - name: Warn if FlatPark notification failed
+        if: steps.notify.outcome == 'failure'
+        run: echo "::warning::FlatPark notification failed. Its scheduled release checks can still pick up the update."
+
+  microsoft-store:
+    needs: [quality, version, windows, publish]
+    if: >-
+      ${{ !cancelled() && needs.quality.result == 'success' && needs.version.result == 'success' &&
+          needs.windows.result == 'success' && needs.version.outputs.publish_microsoft == 'true' &&
+          (needs.publish.result == 'success' ||
+          (needs.publish.result == 'skipped' && needs.version.outputs.microsoft_only == 'true')) }}
+    runs-on: windows-2022
+    steps:
+      - name: Check latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+        run: |
+          $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0 -or $latest -ne $env:TAG) { throw 'Release is no longer current' }
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: store-msix-*
+          merge-multiple: true
+          path: store-packages
+      - name: Bundle architectures
+        shell: pwsh
+        env:
+          CARGO_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (@(Get-ChildItem store-packages -Filter *.msix).Count -ne 2) { throw 'Expected two MSIX packages' }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse -File |
+            Where-Object { $_.FullName -like '*\x64\makeappx.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'MakeAppx not found' }
+          $bundle = Join-Path $env:RUNNER_TEMP 'Bellbird.msixbundle'
+          $parts = $env:CARGO_VERSION.Split('.')
+          $bundleVersion = "{0}.{1}.{2}.0" -f ([int]$parts[0] + 1), $parts[1], $parts[2]
+          & $makeappx.FullName bundle /d (Resolve-Path store-packages).Path /p $bundle /bv $bundleVersion
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Join-Path $env:RUNNER_TEMP 'Bellbird.zip'
+          Compress-Archive -Path $bundle -DestinationPath $zip
+          Move-Item $zip (Join-Path $env:RUNNER_TEMP 'Bellbird.msixupload')
+      - uses: microsoft/microsoft-store-apppublisher@v1.1
+      - name: Submit to Microsoft Store
+        shell: pwsh
+        env:
+          TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          SELLER: ${{ secrets.SELLER_ID }}
+          PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          msstore reconfigure --tenantId $env:TENANT --sellerId $env:SELLER --clientId $env:CLIENT --clientSecret $env:CLIENT_SECRET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          msstore publish $env:RUNNER_TEMP --inputFile (Join-Path $env:RUNNER_TEMP 'Bellbird.msixupload') --appId $env:PRODUCT --replacePackages
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

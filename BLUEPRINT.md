@@ -11,7 +11,7 @@ Bellbird is an offline desktop application that converts supported documents int
 - src/latex/ and src/templates/ provide LaTeX helpers and publication templates.
 - data/ contains application metadata, icons, and styles.
 - po/ stores interface translations; tests/ and examples/ support validation and demonstrations.
-- flatpak/ and scripts/ contain packaging and development support.
+- packaging/ and scripts/ contain packaging and development support.
 
 ## Conversion boundaries
 File readers produce structured document content that is rendered through the selected template. Preserve source author information and available image descriptions. Keep processing offline and validate imported content and generated LaTeX.

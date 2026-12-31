@@ -3,6 +3,7 @@ mod render;
 mod validate;
 
 pub use escape::escape_latex;
+pub(crate) use escape::escape_latex_into;
 pub use render::{RenderedLatex, render_latex, render_latex_with_report, used_safe_fallback};
 pub use validate::validate_generated_latex;
 

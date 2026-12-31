@@ -72,8 +72,12 @@ pub(super) fn build_header_menu(window: &adw::ApplicationWindow) -> HeaderMenu {
         "document-open-symbolic",
         &tr("Open another document"),
     )));
-    let open_popover = popover.clone();
-    open_document_button.connect_clicked(move |_| open_popover.popdown());
+    let open_popover = popover.downgrade();
+    open_document_button.connect_clicked(move |_| {
+        if let Some(popover) = open_popover.upgrade() {
+            popover.popdown();
+        }
+    });
     content.append(&open_document_button);
 
     let about_button = gtk::Button::new();
@@ -83,11 +87,15 @@ pub(super) fn build_header_menu(window: &adw::ApplicationWindow) -> HeaderMenu {
         "bellbird-about-symbolic",
         &tr("About Bellbird"),
     )));
-    let about_parent = window.clone();
-    let about_popover = popover.clone();
+    let about_parent = window.downgrade();
+    let about_popover = popover.downgrade();
     about_button.connect_clicked(move |_| {
-        about_popover.popdown();
-        show_about_dialog(&about_parent);
+        if let Some(popover) = about_popover.upgrade() {
+            popover.popdown();
+        }
+        if let Some(parent) = about_parent.upgrade() {
+            show_about_dialog(&parent);
+        }
     });
     content.append(&about_button);
 
@@ -199,9 +207,11 @@ fn show_about_dialog(parent: &adw::ApplicationWindow) {
         .content_height(680)
         .child(&scroller)
         .build();
-    let close_dialog = dialog.clone();
+    let close_dialog = dialog.downgrade();
     close_button.connect_clicked(move |_| {
-        close_dialog.close();
+        if let Some(dialog) = close_dialog.upgrade() {
+            dialog.close();
+        }
     });
     dialog.present(Some(parent));
 }

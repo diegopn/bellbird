@@ -12,9 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
-        run: dnf install -y cargo rustfmt clippy gtk4-devel libadwaita-devel gettext dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth
+        run: dnf install -y cargo rustfmt clippy gtk4-devel libadwaita-devel gettext python3 dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Check store metadata
+        run: python3 scripts/check-store-metadata.py
+      - name: Test release synchronization
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Check PO catalogs
         run: |
           msgfmt --check po/pt_BR.po -o /tmp/bellbird-pt_BR.mo
@@ -29,4 +33,8 @@ jobs:
         env:
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
+          GTK_A11Y: none
+          GTK_USE_PORTAL: "0"
+          GSETTINGS_BACKEND: memory
+          GIO_USE_VFS: local
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" dbus-run-session -- cargo test --locked -- --ignored

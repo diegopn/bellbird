@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 
 use adw::prelude::*;
 use bellbird::i18n::tr;
@@ -74,8 +75,24 @@ fn build_window_internal(application: &adw::Application) -> Views {
         code_buffer: result.code_buffer.downgrade(),
         copy_button: result.copy_button.downgrade(),
         export_button: result.export_button.downgrade(),
+        dialog_cancellable: gtk::gio::Cancellable::new(),
         state,
     };
+    let close_state = views.state.clone();
+    let close_dialogs = views.dialog_cancellable.clone();
+    let close_code_view = result.code_view.downgrade();
+    window.connect_close_request(move |_| {
+        close_state
+            .borrow()
+            .import_cancelled
+            .store(true, Ordering::Relaxed);
+        close_dialogs.cancel();
+        // GTK can retain the text view after closing on X11. Release its output buffer.
+        if let Some(code_view) = close_code_view.upgrade() {
+            code_view.set_buffer(None::<&gtk::TextBuffer>);
+        }
+        gtk::glib::Propagation::Proceed
+    });
     let landing = landing::build_landing(&views);
     stack.add_named(&landing, Some("import"));
     stack.set_visible_child_name("import");
@@ -110,8 +127,9 @@ fn build_window_internal(application: &adw::Application) -> Views {
     let copy_views = views.clone();
     result.copy_button.connect_clicked(move |_| {
         if let Some(display) = gtk::gdk::Display::default() {
-            let output = copy_views.state.borrow().output.clone();
-            display.clipboard().set_text(&output);
+            display
+                .clipboard()
+                .set_text(&copy_views.state.borrow().output);
             result::show_toast(&copy_views, &tr("Copied to clipboard"));
         }
     });

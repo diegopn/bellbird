@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use gtk::glib;
+use gtk::{gio, glib};
 
 use bellbird::conversion::ImportedFile;
 
@@ -20,6 +22,7 @@ pub(super) struct Views {
     pub(super) code_buffer: glib::WeakRef<gtk::TextBuffer>,
     pub(super) copy_button: glib::WeakRef<gtk::Button>,
     pub(super) export_button: glib::WeakRef<gtk::Button>,
+    pub(super) dialog_cancellable: gio::Cancellable,
     pub(super) state: Rc<RefCell<UiState>>,
 }
 
@@ -28,4 +31,5 @@ pub(super) struct UiState {
     pub(super) imported: Option<ImportedFile>,
     pub(super) output: String,
     pub(super) import_generation: u64,
+    pub(super) import_cancelled: Arc<AtomicBool>,
 }

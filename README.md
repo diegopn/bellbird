@@ -6,7 +6,7 @@
 
 <h1 align="center">Bellbird</h1>
 
-<p align="center">An offline GNOME app that converts supported documents into structured LaTeX. It processes files locally and exports a single <code>.tex</code> file.</p>
+<p align="center">Bellbird is an offline GNOME app for converting documents into structured LaTeX. Open a document, choose an academic template, and copy or export the result as a single <code>.tex</code> file.</p>
 
 <p align="center">
   <a href="https://github.com/diegopn/bellbird/releases/latest">Download</a> ·
@@ -14,6 +14,11 @@
   <a href="https://diegopn.github.io/bellbird-site/manual/">User manual</a>
 </p>
 
+<p align="center">
+  <a href="https://snapcraft.io/bellbird">Snap Store</a> ·
+  <a href="https://flatpark.org/apps/io.github.diegopn.Bellbird/">FlatPark</a> ·
+  <a href="https://apps.microsoft.com/search?query=Bellbird">Search Microsoft Store for Bellbird</a>
+</p>
 
 <p align="center">
   <a href="https://www.rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white"></a>
@@ -39,20 +44,31 @@ Tagged releases include packages for the following systems and architectures.
 
 | System | Packages | Architectures |
 | --- | --- | --- |
-| Linux | Flatpak, Snap, RPM, DEB, AppImage | x86_64 and ARM64 |
+| Linux | Snap, RPM, DEB | x86_64 and ARM64 |
 | Windows | EXE installer | x64 and ARM64 |
-| macOS | DMG | Apple Silicon |
 
 Download the matching file from the [latest release](https://github.com/diegopn/bellbird/releases/latest).
 
-- Install Flatpak with `flatpak install --user ./FILE.flatpak`.
 - Install DEB with `sudo apt install ./FILE.deb` or RPM with `sudo dnf install ./FILE.rpm`.
+- For RPM, match the `.fc44` or `.fc45` filename to your Fedora release.
 - Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
-- Make the AppImage executable with `chmod +x FILE.AppImage`, then open it.
 - On Windows, download and run the EXE installer for your architecture.
-- On macOS, open the DMG and drag Bellbird into Applications. The app uses an ad hoc signature and has no notarization.
 
-The Desktop packages workflow builds on pushes to `develop` and on manual runs. Publishing a release attaches the packages to that release. The release tag must match the Cargo version, for example `v0.5.0`. To refresh an existing release from `develop`, run the Desktop packages workflow manually with its tag. A push whose final commit message contains `[publish-packages]` also refreshes the matching release.
+The published 0.6.0 DEB and RPM packages do not include the update repository configuration.
+The release workflow adds Bellbird's signing key and repository configuration to
+new release packages. Once the signed repositories are published, APT and DNF can
+discover updates through the system's update tools. Automatic installation
+depends on system settings. The RPM repository targets Fedora 44 and 45.
+
+The Desktop packages workflow builds RPM, DEB, Snap and Windows installers for
+x86_64 and ARM64. Builds on `develop` produce test artifacts. An unreleased Cargo
+version pushed to `main` publishes to GitHub Releases and the signed Linux
+repositories. FlatPark uses the release DEBs. Snap Store and Microsoft Store
+credentials and the site update token must be configured before publication
+starts. The site receives the release version and direct Microsoft Store link.
+
+Store publication requires the account credentials and listing details described
+in [packaging](packaging/README.md). Store review times vary.
 
 ## Screenshots
 

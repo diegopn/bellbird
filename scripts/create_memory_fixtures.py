@@ -73,6 +73,19 @@ def main() -> None:
         "# Memory fixture\n\nA deterministic paragraph for memory measurement.\n\n",
     )
     write_docx(args.output_directory / "structured-docx-near-limit.docx")
+    (args.output_directory / "repeated-authors.txt").write_text(
+        "Author: Someone\n\n" * 50_000 + "Body text.\n", encoding="utf-8"
+    )
+    (args.output_directory / "structured-many-paragraphs.html").write_text(
+        "<html><body><h1>Title</h1><p>Author: Someone</p>"
+        "<h2>Abstract</h2><p>Summary.</p><h2>Body</h2>"
+        + "".join(
+            f"<p>Paragraph {index} with <strong>bold text</strong> and more text.</p>"
+            for index in range(15_000)
+        )
+        + "</body></html>",
+        encoding="utf-8",
+    )
 
     for path in sorted(args.output_directory.iterdir()):
         if path.is_file():

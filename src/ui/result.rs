@@ -14,6 +14,7 @@ pub(super) struct ResultWidgets {
     pub(super) status: gtk::Label,
     pub(super) resource_notice: gtk::Label,
     pub(super) code_buffer: gtk::TextBuffer,
+    pub(super) code_view: gtk::TextView,
     pub(super) copy_button: gtk::Button,
     pub(super) export_button: gtk::Button,
 }
@@ -58,6 +59,7 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
     page.append(&resource_notice);
 
     let code_buffer = gtk::TextBuffer::new(None);
+    code_buffer.set_enable_undo(false);
     let code_view = gtk::TextView::new();
     code_view.set_buffer(Some(&code_buffer));
     code_view.set_editable(false);
@@ -98,19 +100,29 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
     editor.append(&line_number_gutter);
     editor.append(&scroller);
 
-    let view_for_gutter = code_view.clone();
+    let view_for_gutter = code_view.downgrade();
     line_number_gutter.set_draw_func(move |gutter, context, width, _height| {
-        draw_line_numbers(gutter, context, width, &view_for_gutter);
+        if let Some(view) = view_for_gutter.upgrade() {
+            draw_line_numbers(gutter, context, width, &view);
+        }
     });
-    let gutter_for_buffer_change = line_number_gutter.clone();
-    code_buffer.connect_changed(move |_| gutter_for_buffer_change.queue_draw());
-    let gutter_for_scroll = line_number_gutter.clone();
-    scroller
-        .vadjustment()
-        .connect_value_changed(move |_| gutter_for_scroll.queue_draw());
-    let gutter_for_resize = line_number_gutter.clone();
+    let gutter_for_buffer_change = line_number_gutter.downgrade();
+    code_buffer.connect_changed(move |_| {
+        if let Some(gutter) = gutter_for_buffer_change.upgrade() {
+            gutter.queue_draw();
+        }
+    });
+    let gutter_for_scroll = line_number_gutter.downgrade();
+    scroller.vadjustment().connect_value_changed(move |_| {
+        if let Some(gutter) = gutter_for_scroll.upgrade() {
+            gutter.queue_draw();
+        }
+    });
+    let gutter_for_resize = line_number_gutter.downgrade();
     code_view.connect_notify_local(Some("width"), move |_, _| {
-        gutter_for_resize.queue_draw();
+        if let Some(gutter) = gutter_for_resize.upgrade() {
+            gutter.queue_draw();
+        }
     });
 
     let output_frame = gtk::Frame::new(None);
@@ -140,6 +152,7 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
             status,
             resource_notice,
             code_buffer,
+            code_view,
             copy_button,
             export_button,
         },
@@ -280,20 +293,17 @@ fn draw_line_numbers(
     width: i32,
     view: &gtk::TextView,
 ) {
+    let layout = gutter.create_pango_layout(None);
+    #[allow(deprecated)]
+    let style = gutter.style_context();
     for visible_line in visible_line_numbers(view) {
         let text = visible_line.number.to_string();
-        let layout = gutter.create_pango_layout(Some(&text));
+        layout.set_text(&text);
         let (text_width, text_height) = layout.pixel_size();
         let x = (width - 10 - text_width).max(0);
         let y = visible_line.y + (visible_line.height - text_height).max(0) / 2;
         #[allow(deprecated)]
-        gtk::render_layout(
-            &gutter.style_context(),
-            context,
-            f64::from(x),
-            f64::from(y),
-            &layout,
-        );
+        gtk::render_layout(&style, context, f64::from(x), f64::from(y), &layout);
     }
 }
 

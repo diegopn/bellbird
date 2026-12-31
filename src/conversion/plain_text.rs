@@ -31,7 +31,8 @@ pub(super) fn extract_explicit_metadata(document: &mut Document) {
         document.blocks.first(),
         Some(Block::Heading { level: 1, .. })
     ));
-    while let Some(Block::Paragraph(content)) = document.blocks.get(leading_index) {
+    let mut author_end = leading_index;
+    while let Some(Block::Paragraph(content)) = document.blocks.get(author_end) {
         let Some(author_text) = explicit_author_value_from_inlines(content) else {
             break;
         };
@@ -43,9 +44,11 @@ pub(super) fn extract_explicit_metadata(document: &mut Document) {
                 .map(str::to_owned)
                 .collect();
         }
-        document.blocks.remove(leading_index);
+        author_end += 1;
     }
+    document.blocks.drain(leading_index..author_end);
 
+    let mut removed_sections = Vec::new();
     let mut index = 0;
     while index < document.blocks.len() {
         let Block::Heading { content, .. } = &document.blocks[index] else {
@@ -100,8 +103,10 @@ pub(super) fn extract_explicit_metadata(document: &mut Document) {
                     .collect()
             }
         }
-        document.blocks.drain(index..end);
+        removed_sections.push(index..end);
+        index = end;
     }
+    remove_metadata_sections(&mut document.blocks, removed_sections);
 }
 
 pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut Document) {
@@ -109,9 +114,9 @@ pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut D
         document.blocks.first(),
         Some(Block::Heading { level: 1, .. })
     ));
-    while let Some(Block::Paragraph(content)) = document.blocks.get(leading_index) {
-        let text = plain_text(content);
-        let Some(author_text) = explicit_author_value(&text) else {
+    let mut author_end = leading_index;
+    while let Some(Block::Paragraph(content)) = document.blocks.get(author_end) {
+        let Some(author_text) = explicit_author_value_from_inlines(content) else {
             break;
         };
         if document.metadata.authors.is_empty() {
@@ -122,14 +127,14 @@ pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut D
                 .map(str::to_owned)
                 .collect();
         }
-        document.blocks.remove(leading_index);
+        author_end += 1;
     }
+    document.blocks.drain(leading_index..author_end);
 
-    let mut remaining = Vec::with_capacity(document.blocks.len());
+    let mut removed_sections = Vec::new();
     let mut index = 0;
     while index < document.blocks.len() {
         let Some(Block::Heading { content, .. }) = document.blocks.get(index) else {
-            remaining.push(document.blocks[index].clone());
             index += 1;
             continue;
         };
@@ -137,7 +142,6 @@ pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut D
         let (kind, inline_value) = match metadata_heading(&heading) {
             Some(value) => value,
             None => {
-                remaining.push(document.blocks[index].clone());
                 index += 1;
                 continue;
             }
@@ -147,7 +151,6 @@ pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut D
             MetadataSection::Keywords => !document.metadata.keywords.is_empty(),
         };
         if metadata_already_exists {
-            remaining.push(document.blocks[index].clone());
             index += 1;
             continue;
         }
@@ -169,7 +172,6 @@ pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut D
             }
         }
         if section_text.trim().is_empty() {
-            remaining.push(document.blocks[index].clone());
             index += 1;
             continue;
         }
@@ -184,9 +186,28 @@ pub(super) fn extract_explicit_metadata_for_structured_document(document: &mut D
                     .collect()
             }
         }
+        removed_sections.push(index..end);
         index = end;
     }
-    document.blocks = remaining;
+    remove_metadata_sections(&mut document.blocks, removed_sections);
+}
+
+fn remove_metadata_sections(blocks: &mut Vec<Block>, sections: Vec<std::ops::Range<usize>>) {
+    if sections.is_empty() {
+        return;
+    }
+    let mut sections = sections.into_iter().peekable();
+    let mut index = 0;
+    blocks.retain(|_| {
+        while sections.peek().is_some_and(|section| section.end <= index) {
+            sections.next();
+        }
+        let keep = !sections
+            .peek()
+            .is_some_and(|section| section.contains(&index));
+        index += 1;
+        keep
+    });
 }
 
 #[derive(Clone, Copy)]
@@ -563,6 +584,65 @@ mod tests {
 
             assert_eq!(structured_document, text_document);
         }
+    }
+
+    #[test]
+    fn removes_consecutive_authors_without_copying_retained_blocks() {
+        let body = paragraph("A long body paragraph that should remain in place as a string.");
+        let Block::Paragraph(inlines) = &body else {
+            unreachable!();
+        };
+        let Inline::Text(text) = &inlines[0] else {
+            unreachable!();
+        };
+        let original_text = text.as_ptr();
+        let mut blocks = vec![heading(1, "Title")];
+        blocks.extend((0..4096).map(|_| paragraph("Author: Ada")));
+        blocks.extend([
+            heading(2, "Abstract"),
+            paragraph("Summary."),
+            heading(2, "Body"),
+            body,
+        ]);
+        let mut document = Document {
+            blocks,
+            ..Document::default()
+        };
+
+        extract_explicit_metadata_for_structured_document(&mut document);
+
+        assert_eq!(document.metadata.authors, ["Ada"]);
+        assert_eq!(document.metadata.abstract_text.as_deref(), Some("Summary."));
+        assert_eq!(document.blocks.len(), 3);
+        let Block::Paragraph(inlines) = &document.blocks[2] else {
+            panic!("expected body paragraph");
+        };
+        let Inline::Text(text) = &inlines[0] else {
+            panic!("expected body text");
+        };
+        assert_eq!(text.as_ptr(), original_text);
+    }
+
+    #[test]
+    fn removes_multiple_empty_keyword_sections_in_both_paths() {
+        let mut text_document = Document {
+            blocks: vec![
+                heading(2, "Keywords: ,"),
+                heading(2, "Keywords: ;"),
+                heading(2, "Body"),
+                paragraph("Text."),
+            ],
+            ..Document::default()
+        };
+        let mut structured_document = text_document.clone();
+        extract_explicit_metadata(&mut text_document);
+        extract_explicit_metadata_for_structured_document(&mut structured_document);
+
+        assert_eq!(text_document, structured_document);
+        assert_eq!(
+            text_document.blocks,
+            [heading(2, "Body"), paragraph("Text.")]
+        );
     }
 
     #[test]

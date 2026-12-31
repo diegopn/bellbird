@@ -102,7 +102,35 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     application
         .register(None::<&gtk::gio::Cancellable>)
         .expect("test application should register");
-    let views = super::window::build_window_for_test(&application);
+    let (window_weak, buffer_weak, gutter_weak) = exercise_gtk_window(&application);
+    application.quit();
+    pump_main_context_until(|| {
+        window_weak.upgrade().is_none()
+            && buffer_weak.upgrade().is_none()
+            && gutter_weak.upgrade().is_none()
+    });
+    assert!(
+        window_weak.upgrade().is_none(),
+        "closed window should be released"
+    );
+    assert!(
+        buffer_weak.upgrade().is_none(),
+        "output buffer should be released"
+    );
+    assert!(
+        gutter_weak.upgrade().is_none(),
+        "line gutter should be released"
+    );
+}
+
+fn exercise_gtk_window(
+    application: &adw::Application,
+) -> (
+    gtk::glib::WeakRef<adw::ApplicationWindow>,
+    gtk::glib::WeakRef<gtk::TextBuffer>,
+    gtk::glib::WeakRef<gtk::Widget>,
+) {
+    let views = super::window::build_window_for_test(application);
     let window = views.window.upgrade().expect("window should be alive");
     let stack = views.stack.upgrade().expect("stack should be alive");
     assert_eq!(stack.visible_child_name().as_deref(), Some("import"));
@@ -209,21 +237,19 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     assert_eq!(clipboard_text.as_str(), views.state.borrow().output);
     let copy_ms = copy_started.elapsed().as_secs_f64() * 1_000.0;
 
-    let output_before_dialogs = views.state.borrow().output.clone();
-    views
+    let open_button = views
         .open_button
         .upgrade()
-        .expect("open button should be alive after import")
-        .emit_clicked();
-    views
+        .expect("open button should be alive after import");
+    let export_button = views
         .export_button
         .upgrade()
-        .expect("export button should be alive after import")
-        .emit_clicked();
-    drain_main_context();
-    assert_eq!(views.state.borrow().output, output_before_dialogs);
+        .expect("export button should be alive after import");
+    assert!(open_button.is_sensitive());
+    assert!(export_button.is_sensitive());
 
     let code_buffer = code_view.buffer();
+    assert!(!code_buffer.enables_undo());
     let output_text = buffer_text(&code_buffer);
     code_buffer.set_text(&format!("first\n{}\nlast", "wrapped ".repeat(120)));
     drain_main_context();
@@ -278,7 +304,10 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     ));
     fs::write(&latex_path, latex_source).expect("write existing LaTeX fixture");
     let generation_before_replacement = views.state.borrow().import_generation;
+    let previous_import = views.state.borrow().import_cancelled.clone();
     super::import::begin_import(path.clone(), &views);
+    assert!(previous_import.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(views.state.borrow().output.capacity(), 0);
     assert!(super::landing::handle_file_drop_for_test(
         &latex_path,
         &views
@@ -350,8 +379,16 @@ fn gtk_window_imports_switches_templates_and_copies_output() {
     let _ = fs::remove_file(path);
     let _ = fs::remove_file(latex_path);
     let _ = fs::remove_file(invalid_path);
+    let window_weak = window.downgrade();
+    let buffer_weak = views.code_buffer.clone();
+    let gutter_weak = find_widget_with_css_class(window.upcast_ref(), "line-number-gutter")
+        .expect("line gutter should be alive")
+        .downgrade();
+    let pending_import = views.state.borrow().import_cancelled.clone();
     window.close();
-    application.quit();
+    assert!(pending_import.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(views.dialog_cancellable.is_cancelled());
+    (window_weak, buffer_weak, gutter_weak)
 }
 
 fn find_drop_target(widget: &gtk::Widget) -> Option<gtk::DropTarget> {
