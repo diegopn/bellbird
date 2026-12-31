@@ -64,7 +64,8 @@ The Desktop packages workflow builds RPM, DEB, Snap and Windows installers for
 x86_64 and ARM64. Builds on `develop` produce test artifacts. An unreleased Cargo
 version pushed to `main` publishes to GitHub Releases and the signed Linux
 repositories. FlatPark uses the release DEBs. Snap Store and Microsoft Store
-credentials must be configured before publication starts.
+credentials and the site update token must be configured before publication
+starts. The site receives the release version and direct Microsoft Store link.
 
 Store publication requires the account credentials and listing details described
 in [packaging](packaging/README.md). Store review times vary.

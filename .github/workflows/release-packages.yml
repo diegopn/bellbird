@@ -50,6 +50,7 @@ jobs:
           AZURE_CLIENT: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
           AZURE_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
           SELLER: ${{ secrets.SELLER_ID }}
+          SITE_TOKEN: ${{ secrets.BELLBIRD_SITE_TOKEN }}
           STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
           STORE_IDENTITY: ${{ vars.MSSTORE_PACKAGE_IDENTITY }}
           STORE_PUBLISHER: ${{ vars.MSSTORE_PUBLISHER }}
@@ -94,6 +95,7 @@ jobs:
             [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
             [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
             [[ -n "$SELLER" ]] || missing+=(SELLER_ID)
+            [[ -n "$SITE_TOKEN" ]] || missing+=(BELLBIRD_SITE_TOKEN)
             [[ -n "$STORE_PRODUCT" ]] || missing+=(MSSTORE_PRODUCT_ID)
             [[ -n "$STORE_IDENTITY" ]] || missing+=(MSSTORE_PACKAGE_IDENTITY)
             [[ -n "$STORE_PUBLISHER" ]] || missing+=(MSSTORE_PUBLISHER)
@@ -102,6 +104,8 @@ jobs:
               printf '::error::Missing release configuration: %s\n' "${missing[@]}"
               exit 1
             fi
+            [[ "$STORE_PRODUCT" =~ ^[A-Z0-9]{12}$ ]] || { echo "::error::Invalid Microsoft Store ID"; exit 1; }
+            GH_TOKEN="$SITE_TOKEN" python3 scripts/sync-site-release.py "$tag" "$STORE_PRODUCT" --check
             publish_snap=true
             publish_microsoft=true
             if latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>"${error:-/dev/null}"); then
@@ -498,6 +502,28 @@ jobs:
       - name: Publish Linux repositories
         id: deploy
         uses: actions/deploy-pages@v4
+
+  website:
+    needs: [version, publish]
+    if: needs.version.outputs.publish_release == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Update site downloads
+        env:
+          GH_TOKEN: ${{ secrets.BELLBIRD_SITE_TOKEN }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+          STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: python3 scripts/sync-site-release.py "$TAG" "$STORE_PRODUCT"
 
   snap-store:
     needs: [version, publish]

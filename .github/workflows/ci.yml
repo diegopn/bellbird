@@ -17,6 +17,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check store metadata
         run: python3 scripts/check-store-metadata.py
+      - name: Test release synchronization
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Check PO catalogs
         run: |
           msgfmt --check po/pt_BR.po -o /tmp/bellbird-pt_BR.mo
