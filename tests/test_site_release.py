@@ -1,7 +1,10 @@
 import runpy
 import unittest
+from unittest.mock import patch
 
-update_config = runpy.run_path("scripts/sync-site-release.py")["update_config"]
+module = runpy.run_path("scripts/sync-site-release.py")
+update_config = module["update_config"]
+publish_config = module["publish_config"]
 
 CONFIG = """title: Bellbird
 application:
@@ -33,3 +36,31 @@ class SiteReleaseTests(unittest.TestCase):
             update_config(CONFIG.replace("tag/v0.6.0", "tag/v0.5.0"), "v0.6.1", self.product_id)
         with self.assertRaises(ValueError):
             update_config(CONFIG, "v0.6.1", "invalid")
+
+    def test_publish_uses_a_pull_request(self):
+        updated = update_config(CONFIG, "v0.6.1", self.product_id)
+        pull = {"number": 12, "head": {"sha": "head", "repo": {"full_name": "diegopn/bellbird-site"}}}
+        calls = []
+
+        def api(path, method="GET", payload=None):
+            calls.append((path, method, payload))
+            if "/pulls?state=" in path:
+                return []
+            if "/git/ref/heads/main" in path:
+                return {"object": {"sha": "main"}}
+            if path.endswith("/pulls") and method == "POST":
+                return pull
+            if path.endswith("/files"):
+                return [{"filename": "_config.yml"}]
+            if path.endswith("/merge"):
+                return {"merged": True}
+            if "?ref=head" in path:
+                import base64
+                return {"content": base64.b64encode(updated.encode()).decode()}
+            return {}
+
+        with patch.dict(publish_config.__globals__, {"api": api}):
+            publish_config("v0.6.1", CONFIG, updated, {"sha": "old"})
+        self.assertTrue(any(path.endswith("/pulls") and method == "POST" for path, method, _ in calls))
+        self.assertEqual(calls[-1][2], {"merge_method": "merge", "sha": "head"})
+        self.assertFalse(any("?ref=main" in path and method == "PUT" for path, method, _ in calls))

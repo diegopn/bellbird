@@ -53,9 +53,9 @@ repository publication also requires the signing key.
 - `SNAPCRAFT_STORE_CREDENTIALS` with permission to upload Bellbird snaps.
 - `AZURE_AD_TENANT_ID`, `AZURE_AD_APPLICATION_CLIENT_ID`,
   `AZURE_AD_APPLICATION_SECRET` and `SELLER_ID` for Microsoft Partner Center.
-- `BELLBIRD_SITE_TOKEN` with Contents read and write access to
-  `diegopn/bellbird-site` only. The account must be allowed to update its
-  `main` branch under the repository's branch rules.
+- `BELLBIRD_SITE_TOKEN` with Contents and Pull requests read and write access
+  to `diegopn/bellbird-site` only. The account must be allowed to merge pull
+  requests into `main` under the site's branch rules.
 
 Set repository variables `MSSTORE_PRODUCT_ID`, `MSSTORE_PACKAGE_IDENTITY`,
 `MSSTORE_PUBLISHER` and `MSSTORE_PUBLISHER_DISPLAY` from the reserved
@@ -64,9 +64,9 @@ submit updates. The Snap name must be registered to the publishing account.
 FlatPark notifications require an existing listing linked to the upstream repository.
 
 After the GitHub release, the workflow deploys signed Linux repositories,
-updates the site's version and download links, notifies FlatPark, and submits
-packages to each configured store. The site commit triggers its GitHub Pages
-build. Snap uploads
+updates the site's version and download links through a pull request, notifies
+FlatPark, and submits packages to each configured store. Merging the site pull
+request triggers its GitHub Pages build. Snap uploads
 both architectures to stable. Microsoft Store receives a combined MSIX bundle.
 Store review and automatic updates follow each store's policies.
 

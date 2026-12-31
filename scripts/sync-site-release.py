@@ -7,7 +7,8 @@ import json
 import re
 import subprocess
 
-SITE_CONFIG = "repos/diegopn/bellbird-site/contents/_config.yml"
+SITE_REPO = "repos/diegopn/bellbird-site"
+SITE_CONFIG = SITE_REPO + "/contents/_config.yml"
 RELEASE_URL = "https://github.com/diegopn/bellbird/releases/tag/v"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 
@@ -38,38 +39,86 @@ def update_config(config, tag, product_id):
     return config[:section.start(1)] + body + config[section.end(1):]
 
 
+def api(path, method="GET", payload=None):
+    command = ["gh", "api", "--method", method, path]
+    if payload is not None:
+        command.extend(["--input", "-"])
+    response = subprocess.run(
+        command,
+        input=json.dumps(payload) if payload is not None else None,
+        text=True,
+        stdout=subprocess.PIPE,
+        check=True,
+    )
+    return json.loads(response.stdout)
+
+
+def config_at(ref):
+    file = api(SITE_CONFIG + "?ref=" + ref)
+    config = base64.b64decode(file["content"]).decode("utf-8")
+    return file, config
+
+
+def publish_config(tag, config, updated, file):
+    if updated == config:
+        print("Site already uses this release.")
+        return
+    branch = "bellbird-release-" + tag
+    pulls = api(SITE_REPO + "/pulls?state=open&base=main&head=diegopn:" + branch)
+    if pulls:
+        pull = api(SITE_REPO + "/pulls/" + str(pulls[0]["number"]))
+    else:
+        main = api(SITE_REPO + "/git/ref/heads/main")["object"]["sha"]
+        api(SITE_REPO + "/git/refs", "POST", {"ref": "refs/heads/" + branch, "sha": main})
+        api(
+            SITE_CONFIG,
+            "PUT",
+            {
+                "message": f"Update Bellbird downloads to {tag[1:]}",
+                "branch": branch,
+                "sha": file["sha"],
+                "content": base64.b64encode(updated.encode("utf-8")).decode("ascii"),
+            },
+        )
+        pull = api(
+            SITE_REPO + "/pulls",
+            "POST",
+            {
+                "title": f"Update Bellbird downloads to {tag[1:]}",
+                "head": branch,
+                "base": "main",
+                "body": f"Update the site links for Bellbird {tag}.",
+            },
+        )
+    if pull["head"]["repo"]["full_name"] != "diegopn/bellbird-site":
+        raise ValueError("Unexpected site pull request source")
+    number = str(pull["number"])
+    files = api(SITE_REPO + "/pulls/" + number + "/files")
+    _, proposed = config_at(pull["head"]["sha"])
+    if [item["filename"] for item in files] != ["_config.yml"] or proposed != updated:
+        raise ValueError("Site pull request contains unexpected changes")
+    result = api(
+        SITE_REPO + "/pulls/" + number + "/merge",
+        "PUT",
+        {"merge_method": "merge", "sha": pull["head"]["sha"]},
+    )
+    if not result.get("merged"):
+        raise RuntimeError("Site pull request was not merged")
+    print("Site download version updated through a pull request.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag")
     parser.add_argument("product_id")
     parser.add_argument("--check", action="store_true", help="Validate without updating the site")
     args = parser.parse_args()
-    response = subprocess.check_output(
-        ["gh", "api", SITE_CONFIG + "?ref=main"], text=True
-    )
-    file = json.loads(response)
-    config = base64.b64decode(file["content"]).decode("utf-8")
+    file, config = config_at("main")
     updated = update_config(config, args.tag, args.product_id)
     if args.check:
         print("Site configuration is ready.")
         return
-    if updated == config:
-        print("Site already uses this release.")
-        return
-    payload = {
-        "message": f"Update Bellbird downloads to {args.tag[1:]}",
-        "branch": "main",
-        "sha": file["sha"],
-        "content": base64.b64encode(updated.encode("utf-8")).decode("ascii"),
-    }
-    subprocess.run(
-        ["gh", "api", "--method", "PUT", SITE_CONFIG, "--input", "-"],
-        input=json.dumps(payload),
-        text=True,
-        stdout=subprocess.DEVNULL,
-        check=True,
-    )
-    print("Site download version updated.")
+    publish_config(args.tag, config, updated, file)
 
 
 if __name__ == "__main__":
