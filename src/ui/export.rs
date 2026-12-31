@@ -44,7 +44,7 @@ pub(super) fn export_latex_with_chooser(views: &Views) {
     let dialog_views = views.clone();
     dialog.save(
         Some(&window),
-        None::<&gio::Cancellable>,
+        Some(&views.dialog_cancellable),
         move |response| match response {
             Ok(file) => {
                 let Some(path) = file.path() else {

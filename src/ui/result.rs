@@ -14,6 +14,7 @@ pub(super) struct ResultWidgets {
     pub(super) status: gtk::Label,
     pub(super) resource_notice: gtk::Label,
     pub(super) code_buffer: gtk::TextBuffer,
+    pub(super) code_view: gtk::TextView,
     pub(super) copy_button: gtk::Button,
     pub(super) export_button: gtk::Button,
 }
@@ -58,6 +59,7 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
     page.append(&resource_notice);
 
     let code_buffer = gtk::TextBuffer::new(None);
+    code_buffer.set_enable_undo(false);
     let code_view = gtk::TextView::new();
     code_view.set_buffer(Some(&code_buffer));
     code_view.set_editable(false);
@@ -150,6 +152,7 @@ pub(super) fn build_result() -> (gtk::Widget, ResultWidgets) {
             status,
             resource_notice,
             code_buffer,
+            code_view,
             copy_button,
             export_button,
         },

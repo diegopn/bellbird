@@ -30,7 +30,7 @@ pub(super) fn open_file_chooser(views: &Views) {
     let dialog_views = views.clone();
     dialog.open(
         Some(&window),
-        None::<&gio::Cancellable>,
+        Some(&views.dialog_cancellable),
         move |response| match response {
             Ok(file) => {
                 if let Some(path) = file.path() {
