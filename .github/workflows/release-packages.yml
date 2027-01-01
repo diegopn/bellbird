@@ -38,7 +38,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release_tag: ${{ steps.version.outputs.release_tag }}
-      repository_key: ${{ steps.signing.outputs.repository_key }}
       publish_release: ${{ steps.version.outputs.publish_release }}
       publish_snap: ${{ steps.version.outputs.publish_snap }}
       publish_microsoft: ${{ steps.version.outputs.publish_microsoft }}
@@ -174,9 +173,8 @@ jobs:
           printf 'Bellbird signing check\n' > "$GNUPGHOME/check"
           gpg --batch --pinentry-mode loopback --passphrase '' --local-user "$key" --detach-sign --output "$GNUPGHOME/check.sig" "$GNUPGHOME/check"
           gpg --batch --verify "$GNUPGHOME/check.sig" "$GNUPGHOME/check"
-          public_key=$(gpg --batch --armor --export "$key" | base64 -w0)
-          test -n "$public_key"
-          echo "repository_key=$public_key" >> "$GITHUB_OUTPUT"
+          public_key=$(gpg --batch --show-keys --with-colons packaging/linux/bellbird-archive-keyring.asc | awk -F: '$1 == "fpr" {print $10; exit}')
+          test "$key" = "$public_key" || { echo "::error::Repository signing key does not match the packaged public key"; exit 1; }
 
   deb:
     needs: version
@@ -195,7 +193,6 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
       DEB_ARCH: ${{ matrix.deb_arch }}
-      REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
       BELLBIRD_LOCALE_DIR: ${{ github.workspace }}/target/package-locale
     steps:
       - uses: actions/checkout@v4
@@ -212,12 +209,9 @@ jobs:
           stage="$RUNNER_TEMP/deb"
           bash scripts/install-linux.sh "$stage" "$BELLBIRD_LOCALE_DIR"
           mkdir -p "$stage/DEBIAN" debian
-          if [[ -n "$REPOSITORY_KEY" ]]; then
-            install -d "$stage/usr/share/keyrings" "$stage/etc/apt/sources.list.d"
-            printf '%s' "$REPOSITORY_KEY" | base64 -d > "$stage/usr/share/keyrings/bellbird-archive-keyring.asc"
-            install -m644 packaging/linux/bellbird.sources "$stage/etc/apt/sources.list.d/bellbird.sources"
-            printf '/etc/apt/sources.list.d/bellbird.sources\n' > "$stage/DEBIAN/conffiles"
-          fi
+          install -Dm644 packaging/linux/bellbird-archive-keyring.asc "$stage/etc/apt/keyrings/bellbird-archive-keyring.asc"
+          install -Dm644 packaging/linux/bellbird.sources "$stage/etc/apt/sources.list.d/bellbird.sources"
+          printf '/etc/apt/keyrings/bellbird-archive-keyring.asc\n/etc/apt/sources.list.d/bellbird.sources\n' > "$stage/DEBIAN/conffiles"
           printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Document to LaTeX converter for GNOME\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e target/release/bellbird | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
@@ -230,6 +224,10 @@ jobs:
         run: |
           sudo apt-get install -y "./Bellbird-$VERSION-$DEB_ARCH.deb" xvfb xauth xdotool dbus-x11
           GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a dbus-run-session -- bash scripts/check-linux-startup.sh /usr/bin/bellbird
+          sudo apt-get remove -y bellbird
+          test -r /etc/apt/keyrings/bellbird-archive-keyring.asc
+          sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/bellbird.sources -o Dir::Etc::sourceparts=- update
+          sudo apt-get install -y "./Bellbird-$VERSION-$DEB_ARCH.deb"
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-deb-${{ matrix.arch }}
@@ -260,7 +258,6 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       ARCH: ${{ matrix.arch }}
       FEDORA: ${{ matrix.fedora }}
-      REPOSITORY_KEY: ${{ needs.version.outputs.repository_key }}
     defaults:
       run:
         shell: bash
@@ -273,12 +270,8 @@ jobs:
           test "$(uname -m)" = "$ARCH"
           export BELLBIRD_LOCALE_DIR="$PWD/target/package-locale"
           cargo build --locked --release
-          repository_args=()
-          if [[ -n "$REPOSITORY_KEY" ]]; then
-            printf '%s' "$REPOSITORY_KEY" | base64 -d > "$RUNNER_TEMP/bellbird.asc"
-            repository_args=(--define "bellbird_repository 1" --define "bellbird_repository_key $RUNNER_TEMP/bellbird.asc")
-          fi
-          rpmbuild -bb packaging/rpm/bellbird.spec "${repository_args[@]}" \
+          rpmbuild -bb packaging/rpm/bellbird.spec \
+            --define "bellbird_repository 1" --define "bellbird_repository_key $PWD/packaging/linux/bellbird-archive-keyring.asc" \
             --define "_topdir $RUNNER_TEMP/rpmbuild" \
             --define "bellbird_version $VERSION" \
             --define "dist .fc$FEDORA" \
@@ -290,6 +283,8 @@ jobs:
         run: |
           dnf install -y ./*.rpm dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth xdotool
           GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a dbus-run-session -- bash scripts/check-linux-startup.sh /usr/bin/bellbird
+          test -r /etc/pki/rpm-gpg/RPM-GPG-KEY-bellbird
+          dnf -y --disablerepo='*' --enablerepo=bellbird makecache --refresh
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-rpm-fedora-${{ matrix.fedora }}-${{ matrix.arch }}
