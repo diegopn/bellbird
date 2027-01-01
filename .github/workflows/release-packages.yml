@@ -315,14 +315,14 @@ jobs:
       - name: Install and launch confined snap
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool dbus-x11
+          sudo apt-get install -y xvfb xauth xdotool dbus-user-session
           sudo snap install core24
           sudo snap install gnome-46-2404
           sudo snap install gtk-common-themes
           sudo snap install mesa-2404
           sudo snap install --dangerous ./Bellbird-*.snap
           snap connections bellbird
-          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a -s '-screen 0 1280x800x24 -ac' dbus-run-session -- bash scripts/check-linux-startup.sh snap run bellbird
+          bash scripts/check-snap-startup.sh
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-snap-${{ matrix.arch }}
@@ -632,13 +632,13 @@ jobs:
           snap download bellbird --revision="$revision" --target-directory="$RUNNER_TEMP/store-snap"
           cmp dist/*.snap "$RUNNER_TEMP/store-snap/bellbird_$revision.snap"
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool dbus-x11
+          sudo apt-get install -y xvfb xauth xdotool dbus-user-session
           for dependency in core24 gnome-46-2404 gtk-common-themes mesa-2404; do
             snap list "$dependency" > /dev/null 2>&1 || sudo snap install "$dependency"
           done
           sudo snap install bellbird --revision="$revision"
           test "$(snap list bellbird | awk 'NR == 2 {print $3}')" = "$revision"
-          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a -s '-screen 0 1280x800x24 -ac' dbus-run-session -- bash scripts/check-linux-startup.sh snap run bellbird
+          bash scripts/check-snap-startup.sh
           printf '%s\n' "$revision" > "snap-revision-$ARCH.txt"
       - uses: actions/upload-artifact@v4
         with:
