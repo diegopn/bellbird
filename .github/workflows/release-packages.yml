@@ -102,7 +102,8 @@ jobs:
               cat "$error" >&2
               exit 1
             fi
-            if commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>"$error"); then
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>"$error"; then
+              commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
               [[ "$commit" == "$GITHUB_SHA" ]] || { echo "::error::Tag points to another commit"; exit 1; }
             elif ! grep -q 'HTTP 404' "$error"; then
               cat "$error" >&2; exit 1
@@ -542,7 +543,8 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
           error=$(mktemp)
           trap 'rm -f "$error"' EXIT
-          if commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha 2>"$error"); then
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null 2>"$error"; then
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)
             test "$commit" = "$GITHUB_SHA"
           elif ! grep -q 'HTTP 404' "$error"; then
             cat "$error" >&2; exit 1
