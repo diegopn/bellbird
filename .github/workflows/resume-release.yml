@@ -1,0 +1,171 @@
+name: Finish published release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag
+        required: true
+        type: string
+      source_run_id:
+        description: Desktop packages run that published the release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: finish-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify release and source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_RUN: ${{ inputs.source_run_id }}
+          SITE_TOKEN: ${{ secrets.BELLBIRD_SITE_TOKEN }}
+          STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+          test "$(gh release view "$TAG" --json isDraft,isPrerelease --jq '(.isDraft or .isPrerelease)')" = false
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq .head_sha)" = "$commit"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" --jq .path)" = .github/workflows/release-packages.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?per_page=100" --jq '[.jobs[] | select(.name == "publish" and .conclusion == "success")] | length')" -eq 1
+          GH_TOKEN="$SITE_TOKEN" python3 scripts/sync-site-release.py "$TAG" "$STORE_PRODUCT" --check
+
+  snap-stable:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish and verify stable Snap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/publish-snap-stable.sh "$TAG" "$ARCH"
+
+  pages:
+    needs: [verify, snap-stable]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: pages-bundle
+      - name: Verify signed repositories
+        run: |
+          set -euo pipefail
+          mkdir public
+          tar -xf pages-bundle/artifact.tar -C public
+          gpg --batch --dearmor --output "$RUNNER_TEMP/bellbird.gpg" packaging/linux/bellbird-archive-keyring.asc
+          gpgv --keyring "$RUNNER_TEMP/bellbird.gpg" public/apt/dists/stable/InRelease
+          for fedora in 44 45; do
+            for arch in x86_64 aarch64; do
+              metadata="public/rpm/fedora/$fedora/$arch/repodata/repomd.xml"
+              gpgv --keyring "$RUNNER_TEMP/bellbird.gpg" "$metadata.asc" "$metadata"
+            done
+          done
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  flatpark:
+    needs: [verify, snap-stable]
+    runs-on: ubuntu-24.04
+    steps:
+      - id: notify
+        uses: flatpark/publish-action@b67fca1b80b095541bc011967e0a35292bed14d8
+        with:
+          app-id: io.github.diegopn.Bellbird
+          tag: ${{ inputs.tag }}
+
+  website:
+    needs: [verify, snap-stable, pages, flatpark]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update site downloads
+        env:
+          GH_TOKEN: ${{ secrets.BELLBIRD_SITE_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: python3 scripts/sync-site-release.py "$TAG" "$STORE_PRODUCT"
+
+  microsoft-bundle:
+    needs: verify
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: store-msix-*
+          merge-multiple: true
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: store-packages
+      - name: Bundle architectures
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (@(Get-ChildItem store-packages -Filter *.msix).Count -ne 2) { throw 'Expected two MSIX packages' }
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse -File |
+            Where-Object { $_.FullName -like '*\x64\makeappx.exe' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$makeappx) { throw 'MakeAppx not found' }
+          $bundle = Join-Path $env:RUNNER_TEMP 'Bellbird.msixbundle'
+          $parts = $env:TAG.TrimStart('v').Split('.')
+          $bundleVersion = "{0}.{1}.{2}.0" -f ([int]$parts[0] + 1), $parts[1], $parts[2]
+          & $makeappx.FullName bundle /d (Resolve-Path store-packages).Path /p $bundle /bv $bundleVersion
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Join-Path $env:RUNNER_TEMP 'Bellbird.zip'
+          Compress-Archive -Path $bundle -DestinationPath $zip
+          Move-Item $zip (Join-Path $env:RUNNER_TEMP 'Bellbird.msixupload')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-microsoft-store
+          path: ${{ runner.temp }}/Bellbird.msixupload
+          if-no-files-found: error

@@ -153,7 +153,8 @@ Update the Cargo version and matching AppStream and citation versions, then
 merge into `main`. Run Desktop packages from `main` with `release_tag` set to
 the version tag and `publish_release` enabled. The workflow checks both
 architectures before creating the GitHub release and publishing to the configured
-destinations. Snap candidates are tested before promotion to stable.
+destinations. Snap packages are tested before direct publication to stable and
+checked again after installation from the store.
 An ordinary `develop` push only creates test artifacts. When the Microsoft
 Store identity variables are present, the test MSIX packages use that identity.
 
