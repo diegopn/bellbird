@@ -92,8 +92,8 @@ esac
     def test_store_rollout_waits_for_verified_stable_snap(self):
         for job in ("pages", "flatpark", "microsoft-store"):
             section = self.workflow.split(f"\n  {job}:\n", 1)[1].split("\n  ", 1)[0]
-            self.assertIn("snap-store", section)
-        self.assertIn("needs.snap-store.result == 'success'", self.workflow)
+            self.assertIn("snap-stable", section)
+        self.assertIn("needs.snap-stable.result == 'success'", self.workflow)
         self.assertIn("needs.version.outputs.microsoft_only == 'true'", self.workflow)
 
     def test_release_requires_main_matching_tag_and_all_store_credentials(self):

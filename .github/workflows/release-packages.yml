@@ -552,8 +552,8 @@ jobs:
           gh release edit "$RELEASE_TAG" --draft=false --latest
 
   pages:
-    needs: [version, publish, snap-store]
-    if: needs.version.outputs.publish_release == 'true' && needs.snap-store.result == 'success'
+    needs: [version, publish, snap-stable]
+    if: needs.version.outputs.publish_release == 'true' && needs.snap-stable.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -573,11 +573,11 @@ jobs:
         uses: actions/deploy-pages@v4
 
   website:
-    needs: [version, publish, pages, snap-store, flatpark, microsoft-store]
+    needs: [version, publish, pages, snap-stable, flatpark, microsoft-store]
     if: >-
       ${{ !cancelled() && needs.version.outputs.publish_release == 'true' &&
           needs.publish.result == 'success' && needs.pages.result == 'success' &&
-          needs.snap-store.result == 'success' && needs.flatpark.result == 'success' &&
+          needs.snap-stable.result == 'success' && needs.flatpark.result == 'success' &&
           (needs.microsoft-store.result == 'success' || needs.version.outputs.publish_microsoft != 'true') }}
     runs-on: ubuntu-24.04
     permissions:
@@ -598,7 +598,7 @@ jobs:
           STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
         run: python3 scripts/sync-site-release.py "$TAG" "$STORE_PRODUCT"
 
-  snap-candidate:
+  snap-stable:
     needs: [version, publish]
     if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_snap == 'true'
     strategy:
@@ -614,68 +614,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Upload and verify candidate Snap
+      - name: Publish and verify stable Snap
         env:
           GH_TOKEN: ${{ github.token }}
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
           TAG: ${{ needs.version.outputs.release_tag }}
           ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
-          mkdir dist
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "Bellbird-*-$ARCH.snap" --dir dist
-          test "$(find dist -name '*.snap' | wc -l)" -eq 1
-          sudo snap install snapcraft --classic
-          snapcraft upload dist/*.snap --release=candidate 2>&1 | tee "$RUNNER_TEMP/upload.log"
-          revision=$(sed -nE "s/.*Revision '?([0-9]+)'? created for 'bellbird'.*/\1/p" "$RUNNER_TEMP/upload.log" | sort -u)
-          [[ "$revision" =~ ^[0-9]+$ ]] || { echo "::error::Cannot identify uploaded revision"; exit 1; }
-          mkdir "$RUNNER_TEMP/store-snap"
-          snap download bellbird --revision="$revision" --target-directory="$RUNNER_TEMP/store-snap"
-          cmp dist/*.snap "$RUNNER_TEMP/store-snap/bellbird_$revision.snap"
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth xdotool dbus-user-session
-          for dependency in core24 gnome-46-2404 gtk-common-themes mesa-2404; do
-            snap list "$dependency" > /dev/null 2>&1 || sudo snap install "$dependency"
-          done
-          sudo snap install bellbird --revision="$revision"
-          test "$(snap list bellbird | awk 'NR == 2 {print $3}')" = "$revision"
-          bash scripts/check-snap-startup.sh
-          printf '%s\n' "$revision" > "snap-revision-$ARCH.txt"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: snap-revision-${{ matrix.arch }}
-          path: snap-revision-${{ matrix.arch }}.txt
-          if-no-files-found: error
-
-  snap-store:
-    needs: [version, publish, snap-candidate]
-    if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_snap == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: snap-revision-*
-          path: revisions
-          merge-multiple: true
-      - name: Promote verified revisions to stable
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
-          TAG: ${{ needs.version.outputs.release_tag }}
-        run: |
-          set -euo pipefail
-          sudo snap install snapcraft --classic
-          for arch in amd64 arm64; do
-            revision=$(cat "revisions/snap-revision-$arch.txt")
-            [[ "$revision" =~ ^[0-9]+$ ]]
-            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
-            snapcraft release bellbird "$revision" stable
-          done
+        run: bash scripts/publish-snap-stable.sh "$TAG" "$ARCH"
 
   flatpark:
-    needs: [version, publish, snap-store]
-    if: needs.version.outputs.publish_release == 'true' && needs.snap-store.result == 'success'
+    needs: [version, publish, snap-stable]
+    if: needs.version.outputs.publish_release == 'true' && needs.snap-stable.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Verify published release
@@ -700,11 +649,11 @@ jobs:
         run: echo "::warning::FlatPark notification failed. Its scheduled release checks can still pick up the update."
 
   microsoft-store:
-    needs: [quality, version, windows, publish, snap-store]
+    needs: [quality, version, windows, publish, snap-stable]
     if: >-
       ${{ !cancelled() && needs.quality.result == 'success' && needs.version.result == 'success' &&
           needs.windows.result == 'success' &&
-          ((needs.publish.result == 'success' && needs.snap-store.result == 'success') ||
+          ((needs.publish.result == 'success' && needs.snap-stable.result == 'success') ||
           (needs.publish.result == 'skipped' && needs.version.outputs.microsoft_only == 'true' &&
           needs.version.outputs.publish_microsoft == 'true')) }}
     runs-on: windows-2022
