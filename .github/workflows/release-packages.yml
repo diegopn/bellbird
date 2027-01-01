@@ -701,9 +701,10 @@ jobs:
     needs: [quality, version, windows, publish, snap-store]
     if: >-
       ${{ !cancelled() && needs.quality.result == 'success' && needs.version.result == 'success' &&
-          needs.windows.result == 'success' && needs.version.outputs.publish_microsoft == 'true' &&
+          needs.windows.result == 'success' &&
           ((needs.publish.result == 'success' && needs.snap-store.result == 'success') ||
-          (needs.publish.result == 'skipped' && needs.version.outputs.microsoft_only == 'true')) }}
+          (needs.publish.result == 'skipped' && needs.version.outputs.microsoft_only == 'true' &&
+          needs.version.outputs.publish_microsoft == 'true')) }}
     runs-on: windows-2022
     steps:
       - name: Check latest release
@@ -739,8 +740,15 @@ jobs:
           $zip = Join-Path $env:RUNNER_TEMP 'Bellbird.zip'
           Compress-Archive -Path $bundle -DestinationPath $zip
           Move-Item $zip (Join-Path $env:RUNNER_TEMP 'Bellbird.msixupload')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bellbird-microsoft-store-${{ needs.version.outputs.version }}
+          path: ${{ runner.temp }}/Bellbird.msixupload
+          if-no-files-found: error
       - uses: microsoft/microsoft-store-apppublisher@v1.1
+        if: needs.version.outputs.publish_microsoft == 'true'
       - name: Submit to Microsoft Store
+        if: needs.version.outputs.publish_microsoft == 'true'
         shell: pwsh
         env:
           TENANT: ${{ secrets.AZURE_AD_TENANT_ID }}

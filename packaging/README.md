@@ -68,6 +68,8 @@ from the published version tag with `release_tag` set to that tag and
 `microsoft_only` enabled. This submits only to Microsoft Store. Set the
 repository variable `MSSTORE_PUBLISH_ENABLED` to `true` to include Microsoft
 submissions automatically in future releases.
+Release runs also retain the combined `Bellbird.msixupload` as the
+`bellbird-microsoft-store-<version>` artifact for manual submission in Partner Center.
 
 After the GitHub release, the workflow deploys signed Linux repositories,
 updates the site's version and download links through a pull request, notifies
