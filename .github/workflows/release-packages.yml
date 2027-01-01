@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag to attach packages to (leave empty for a test build)
+        description: Version tag to publish (leave empty for a test build)
         required: false
         type: string
       publish_release:
@@ -48,9 +48,8 @@ jobs:
       - id: version
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
-          AUTO_RELEASE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          PUBLISH: ${{ inputs.publish_release }}
-          MICROSOFT_ONLY: ${{ inputs.microsoft_only }}
+          PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release }}
+          MICROSOFT_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.microsoft_only }}
           MICROSOFT_ENABLED: ${{ vars.MSSTORE_PUBLISH_ENABLED }}
           GH_TOKEN: ${{ github.token }}
           SNAP_TOKEN: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
@@ -73,6 +72,10 @@ jobs:
           publish_microsoft=false
           error=$(mktemp)
           trap 'rm -f "$error"' EXIT
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$tag" ]]; then
+            echo "Release tag must match Cargo.toml: $tag" >&2
+            exit 1
+          fi
           if [[ "$MICROSOFT_ONLY" == true ]]; then
             [[ "$PUBLISH" != true && ( "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == "refs/tags/$tag" ) && "$RELEASE_TAG" == "$tag" ]] || {
               echo "::error::Microsoft-only submission requires the release tag or matching main"; exit 1;
@@ -83,27 +86,29 @@ jobs:
             [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" == "$GITHUB_SHA" ]] || {
               echo "::error::Run Microsoft-only submission from the commit tagged $tag"; exit 1;
             }
-          elif [[ "$AUTO_RELEASE" == true ]]; then
+          elif [[ "$PUBLISH" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$RELEASE_TAG" == "$tag" ]] || {
+              echo "::error::Publication requires main and the matching release tag"; exit 1;
+            }
             if release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>"$error"); then
               if [[ "$(jq -r .draft <<< "$release")" != true ]]; then
-                echo "Version $tag is already published."
-              else
-                RELEASE_TAG="$tag"
-                publish=true
+                echo "::error::Version $tag is already published"; exit 1
               fi
+              [[ "$(jq -r .target_commitish <<< "$release")" == "$GITHUB_SHA" ]] || {
+                echo "::error::Existing draft must target this commit"; exit 1;
+              }
             elif grep -q 'HTTP 404' "$error"; then
-              RELEASE_TAG="$tag"
-              publish=true
+              :
             else
               cat "$error" >&2
               exit 1
             fi
-          elif [[ "$PUBLISH" == true && -n "$RELEASE_TAG" ]]; then
+            if commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>"$error"); then
+              [[ "$commit" == "$GITHUB_SHA" ]] || { echo "::error::Tag points to another commit"; exit 1; }
+            elif ! grep -q 'HTTP 404' "$error"; then
+              cat "$error" >&2; exit 1
+            fi
             publish=true
-          fi
-          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "$tag" ]]; then
-            echo "Release tag must match Cargo.toml: $tag" >&2
-            exit 1
           fi
           if [[ "$publish" == true || "$MICROSOFT_ONLY" == true ]]; then
             [[ "$GITHUB_REF" == refs/heads/main || ( "$MICROSOFT_ONLY" == true && "$GITHUB_REF" == "refs/tags/$tag" ) ]] || {
@@ -114,7 +119,7 @@ jobs:
             [[ -n "$STORE_IDENTITY" ]] || missing+=(MSSTORE_PACKAGE_IDENTITY)
             [[ -n "$STORE_PUBLISHER" ]] || missing+=(MSSTORE_PUBLISHER)
             [[ -n "$STORE_DISPLAY" ]] || missing+=(MSSTORE_PUBLISHER_DISPLAY)
-            if [[ "$MICROSOFT_ONLY" == true || "$MICROSOFT_ENABLED" == true ]]; then
+            if [[ "$MICROSOFT_ONLY" == true || "$MICROSOFT_ENABLED" == true || ( "$publish" == true && "$version" == 0.6.2 ) ]]; then
               [[ -n "$AZURE_TENANT" ]] || missing+=(AZURE_AD_TENANT_ID)
               [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
               [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
@@ -143,7 +148,7 @@ jobs:
               echo "::error::Cannot check latest release"; exit 1
             fi
           fi
-          if [[ "$MICROSOFT_ONLY" == true ]]; then RELEASE_TAG=""; fi
+          if [[ "$publish" != true ]]; then RELEASE_TAG=""; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "publish_release=$publish" >> "$GITHUB_OUTPUT"
@@ -216,11 +221,15 @@ jobs:
           printf 'Source: bellbird\nSection: editors\nPriority: optional\nMaintainer: Bellbird maintainers <maintainers@example.org>\n\nPackage: bellbird\nArchitecture: any\nDescription: Document to LaTeX converter for GNOME\n' > debian/control
           depends=$(dpkg-shlibdeps -O -e target/release/bellbird | sed -n 's/^shlibs:Depends=//p')
           test -n "$depends"
-          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s\n' \
+          printf 'Package: bellbird\nVersion: %s\nArchitecture: %s\nMaintainer: Bellbird maintainers <maintainers@example.org>\nSection: editors\nPriority: optional\nDepends: %s, libgtk-4-1 (>= 4.10), libadwaita-1-0 (>= 1.5)\n' \
             "$VERSION" "$DEB_ARCH" "$depends" > "$stage/DEBIAN/control"
           python3 scripts/check-store-metadata.py --debian >> "$stage/DEBIAN/control"
           dpkg-deb --build --root-owner-group "$stage" "Bellbird-$VERSION-$DEB_ARCH.deb"
           dpkg-deb --info "Bellbird-$VERSION-$DEB_ARCH.deb" > /dev/null
+      - name: Install and launch DEB
+        run: |
+          sudo apt-get install -y "./Bellbird-$VERSION-$DEB_ARCH.deb" xvfb xauth xdotool dbus-x11
+          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a dbus-run-session -- bash scripts/check-linux-startup.sh /usr/bin/bellbird
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-deb-${{ matrix.arch }}
@@ -277,6 +286,10 @@ jobs:
             --define "bellbird_source $PWD"
           cp "$RUNNER_TEMP"/rpmbuild/RPMS/"$ARCH"/*.rpm .
           rpm -qp ./*.rpm > /dev/null
+      - name: Install and launch RPM
+        run: |
+          dnf install -y ./*.rpm dbus-daemon xorg-x11-server-Xvfb xorg-x11-xauth xdotool
+          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a dbus-run-session -- bash scripts/check-linux-startup.sh /usr/bin/bellbird
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-rpm-fedora-${{ matrix.fedora }}-${{ matrix.arch }}
@@ -304,6 +317,17 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: cp "$SNAP_FILE" "Bellbird-$VERSION-$ARCH.snap"
+      - name: Install and launch confined snap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool dbus-x11
+          sudo snap install core24
+          sudo snap install gnome-46-2404
+          sudo snap install gtk-common-themes
+          sudo snap install mesa-2404
+          sudo snap install --dangerous ./Bellbird-*.snap
+          snap connections bellbird
+          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a -s '-screen 0 1280x800x24 -ac' dbus-run-session -- bash scripts/check-linux-startup.sh snap run bellbird
       - uses: actions/upload-artifact@v4
         with:
           name: bellbird-snap-${{ matrix.arch }}
@@ -467,10 +491,12 @@ jobs:
       - name: Build signed Linux repositories
         env:
           SIGNING_KEY: ${{ secrets.LINUX_REPOSITORY_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y apt-utils dpkg-dev rpm createrepo-c gnupg
+          sudo apt-get install -y apt-utils dpkg-dev rpm createrepo-c gnupg squashfs-tools
+          bash scripts/check-release-assets.sh dist "$VERSION"
           export GNUPGHOME
           GNUPGHOME=$(mktemp -d)
           trap 'rm -rf "$GNUPGHOME"' EXIT
@@ -489,10 +515,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
         run: |
+          set -euo pipefail
           if ! gh release view "$RELEASE_TAG" --repo "$GH_REPO" > /dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --draft --generate-notes --title "Bellbird ${RELEASE_TAG#v}"
           fi
           test "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft --jq .isDraft)" = true
+          test "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
           while IFS= read -r asset; do
             if [[ -n "$asset" ]]; then
               gh release download "$RELEASE_TAG" --pattern "$asset" --dir dist
@@ -500,6 +528,13 @@ jobs:
           done < <(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.name | endswith("-source.tar.gz")) | .name')
           (cd dist && sha256sum * > SHA256SUMS.txt)
           gh release upload "$RELEASE_TAG" dist/* --clobber
+          expected=$(cd dist && printf '%s\n' * | LC_ALL=C sort)
+          actual=$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json assets --jq '.assets[].name' | LC_ALL=C sort)
+          test "$expected" = "$actual"
+          mkdir "$RUNNER_TEMP/verified-release"
+          gh release download "$RELEASE_TAG" --repo "$GH_REPO" --dir "$RUNNER_TEMP/verified-release"
+          cmp dist/SHA256SUMS.txt "$RUNNER_TEMP/verified-release/SHA256SUMS.txt"
+          (cd "$RUNNER_TEMP/verified-release" && sha256sum --check SHA256SUMS.txt)
       - name: Publish verified draft
         if: needs.version.outputs.publish_release == 'true'
         env:
@@ -507,12 +542,21 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.version.outputs.release_tag }}
         run: |
+          set -euo pipefail
           test -n "$RELEASE_TAG"
+          test "$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')" = "$GITHUB_SHA"
+          error=$(mktemp)
+          trap 'rm -f "$error"' EXIT
+          if commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha 2>"$error"); then
+            test "$commit" = "$GITHUB_SHA"
+          elif ! grep -q 'HTTP 404' "$error"; then
+            cat "$error" >&2; exit 1
+          fi
           gh release edit "$RELEASE_TAG" --draft=false --latest
 
   pages:
-    needs: [version, publish]
-    if: needs.version.outputs.publish_release == 'true'
+    needs: [version, publish, snap-store]
+    if: needs.version.outputs.publish_release == 'true' && needs.snap-store.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -532,8 +576,12 @@ jobs:
         uses: actions/deploy-pages@v4
 
   website:
-    needs: [version, publish]
-    if: needs.version.outputs.publish_release == 'true'
+    needs: [version, publish, pages, snap-store, flatpark, microsoft-store]
+    if: >-
+      ${{ !cancelled() && needs.version.outputs.publish_release == 'true' &&
+          needs.publish.result == 'success' && needs.pages.result == 'success' &&
+          needs.snap-store.result == 'success' && needs.flatpark.result == 'success' &&
+          (needs.microsoft-store.result == 'success' || needs.version.outputs.publish_microsoft != 'true') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -553,16 +601,23 @@ jobs:
           STORE_PRODUCT: ${{ vars.MSSTORE_PRODUCT_ID }}
         run: python3 scripts/sync-site-release.py "$TAG" "$STORE_PRODUCT"
 
-  snap-store:
+  snap-candidate:
     needs: [version, publish]
     if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_snap == 'true'
     strategy:
       fail-fast: false
       matrix:
-        arch: [amd64, arm64]
-    runs-on: ubuntu-24.04
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Download and publish Snap
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Upload and verify candidate Snap
         env:
           GH_TOKEN: ${{ github.token }}
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
@@ -575,11 +630,55 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "Bellbird-*-$ARCH.snap" --dir dist
           test "$(find dist -name '*.snap' | wc -l)" -eq 1
           sudo snap install snapcraft --classic
-          snapcraft upload dist/*.snap --release=stable
+          snapcraft upload dist/*.snap --release=candidate 2>&1 | tee "$RUNNER_TEMP/upload.log"
+          revision=$(sed -nE "s/.*Revision '?([0-9]+)'? created for 'bellbird'.*/\1/p" "$RUNNER_TEMP/upload.log" | sort -u)
+          [[ "$revision" =~ ^[0-9]+$ ]] || { echo "::error::Cannot identify uploaded revision"; exit 1; }
+          mkdir "$RUNNER_TEMP/store-snap"
+          snap download bellbird --revision="$revision" --target-directory="$RUNNER_TEMP/store-snap"
+          cmp dist/*.snap "$RUNNER_TEMP/store-snap/bellbird_$revision.snap"
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool dbus-x11
+          for dependency in core24 gnome-46-2404 gtk-common-themes mesa-2404; do
+            snap list "$dependency" > /dev/null 2>&1 || sudo snap install "$dependency"
+          done
+          sudo snap install bellbird --revision="$revision"
+          test "$(snap list bellbird | awk 'NR == 2 {print $3}')" = "$revision"
+          GDK_BACKEND=x11 GSK_RENDERER=cairo xvfb-run -a -s '-screen 0 1280x800x24 -ac' dbus-run-session -- bash scripts/check-linux-startup.sh snap run bellbird
+          printf '%s\n' "$revision" > "snap-revision-$ARCH.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snap-revision-${{ matrix.arch }}
+          path: snap-revision-${{ matrix.arch }}.txt
+          if-no-files-found: error
+
+  snap-store:
+    needs: [version, publish, snap-candidate]
+    if: needs.version.outputs.publish_release == 'true' && needs.version.outputs.publish_snap == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: snap-revision-*
+          path: revisions
+          merge-multiple: true
+      - name: Promote verified revisions to stable
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+          TAG: ${{ needs.version.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          sudo snap install snapcraft --classic
+          for arch in amd64 arm64; do
+            revision=$(cat "revisions/snap-revision-$arch.txt")
+            [[ "$revision" =~ ^[0-9]+$ ]]
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+            snapcraft release bellbird "$revision" stable
+          done
 
   flatpark:
-    needs: [version, publish]
-    if: needs.version.outputs.publish_release == 'true'
+    needs: [version, publish, snap-store]
+    if: needs.version.outputs.publish_release == 'true' && needs.snap-store.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - name: Verify published release
@@ -604,11 +703,11 @@ jobs:
         run: echo "::warning::FlatPark notification failed. Its scheduled release checks can still pick up the update."
 
   microsoft-store:
-    needs: [quality, version, windows, publish]
+    needs: [quality, version, windows, publish, snap-store]
     if: >-
       ${{ !cancelled() && needs.quality.result == 'success' && needs.version.result == 'success' &&
           needs.windows.result == 'success' && needs.version.outputs.publish_microsoft == 'true' &&
-          (needs.publish.result == 'success' ||
+          ((needs.publish.result == 'success' && needs.snap-store.result == 'success') ||
           (needs.publish.result == 'skipped' && needs.version.outputs.microsoft_only == 'true')) }}
     runs-on: windows-2022
     steps:
