@@ -52,7 +52,7 @@ esac
                 "RELEASE_TAG": f"v{version}",
                 "PUBLISH": "true",
                 "MICROSOFT_ONLY": "false",
-                "MICROSOFT_ENABLED": "false",
+                "MICROSOFT_ENABLED": "true",
                 "SNAP_TOKEN": "configured",
                 "SITE_TOKEN": "configured",
                 "STORE_PRODUCT": "9ABCDEFGHIJK",
@@ -125,7 +125,9 @@ esac
         self.assertEqual(values["publish_release"], "true")
 
     def test_future_release_can_defer_microsoft(self):
-        result, values = self.run_gate(VERSION="0.6.3", RELEASE_TAG="v0.6.3", AZURE_SECRET="")
+        result, values = self.run_gate(
+            VERSION="0.6.3", RELEASE_TAG="v0.6.3", MICROSOFT_ENABLED="false", AZURE_SECRET=""
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(values["publish_microsoft"], "false")
         result, _ = self.run_gate(
@@ -133,6 +135,14 @@ esac
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("AZURE_AD_APPLICATION_SECRET", result.stdout)
+
+    def test_linux_release_can_proceed_while_microsoft_credentials_are_unavailable(self):
+        result, values = self.run_gate(
+            MICROSOFT_ENABLED="false", AZURE_TENANT="", AZURE_CLIENT="", AZURE_SECRET="", SELLER=""
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(values["publish_release"], "true")
+        self.assertEqual(values["publish_microsoft"], "false")
 
     def test_microsoft_only_uses_published_tag(self):
         options = {

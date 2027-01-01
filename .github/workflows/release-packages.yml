@@ -118,7 +118,7 @@ jobs:
             [[ -n "$STORE_IDENTITY" ]] || missing+=(MSSTORE_PACKAGE_IDENTITY)
             [[ -n "$STORE_PUBLISHER" ]] || missing+=(MSSTORE_PUBLISHER)
             [[ -n "$STORE_DISPLAY" ]] || missing+=(MSSTORE_PUBLISHER_DISPLAY)
-            if [[ "$MICROSOFT_ONLY" == true || "$MICROSOFT_ENABLED" == true || ( "$publish" == true && "$version" == 0.6.2 ) ]]; then
+            if [[ "$MICROSOFT_ONLY" == true || "$MICROSOFT_ENABLED" == true ]]; then
               [[ -n "$AZURE_TENANT" ]] || missing+=(AZURE_AD_TENANT_ID)
               [[ -n "$AZURE_CLIENT" ]] || missing+=(AZURE_AD_APPLICATION_CLIENT_ID)
               [[ -n "$AZURE_SECRET" ]] || missing+=(AZURE_AD_APPLICATION_SECRET)
