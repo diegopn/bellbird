@@ -34,6 +34,10 @@ case "$2" in
       *) printf '%s\\n' "$MOCK_RELEASE" ;;
     esac ;;
   */releases/latest) echo "$MOCK_LATEST" ;;
+  */git/ref/tags/*)
+    if [[ "$MOCK_TAG" == absent ]]; then echo 'HTTP 404' >&2; exit 1; fi
+    if [[ "$MOCK_TAG" == error ]]; then echo 'HTTP 500' >&2; exit 1; fi
+    echo '{}' ;;
   */commits/*)
     if [[ "$MOCK_TAG" == absent ]]; then echo 'HTTP 404' >&2; exit 1; fi
     if [[ "$MOCK_TAG" == error ]]; then echo 'HTTP 500' >&2; exit 1; fi
