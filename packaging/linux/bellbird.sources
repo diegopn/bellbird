@@ -2,4 +2,5 @@ Types: deb
 URIs: https://diegopn.github.io/bellbird/apt
 Suites: stable
 Components: main
-Signed-By: /usr/share/keyrings/bellbird-archive-keyring.asc
+Architectures: amd64 arm64
+Signed-By: /etc/apt/keyrings/bellbird-archive-keyring.asc

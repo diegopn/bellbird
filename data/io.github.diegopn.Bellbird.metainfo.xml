@@ -89,6 +89,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.6.2" date="2026-12-31" type="stable">
+      <url type="details">https://github.com/diegopn/bellbird/releases/tag/v0.6.2</url>
+      <description>
+        <p>Fixes startup in confined Snap installations. Updates Linux package runtime dependencies and checks that installed packages launch.</p>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-31" type="stable">
       <url type="details">https://github.com/diegopn/bellbird/releases/tag/v0.6.1</url>
       <description>

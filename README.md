@@ -50,6 +50,7 @@ Tagged releases include packages for the following systems and architectures.
 Download the matching file from the [latest release](https://github.com/diegopn/bellbird/releases/latest).
 
 - Install DEB with `sudo apt install ./FILE.deb` or RPM with `sudo dnf install ./FILE.rpm`.
+- The DEB targets Ubuntu 24.04 or newer with GTK 4.10 and libadwaita 1.5 or newer. Ubuntu 22.04 does not provide these versions in its standard repositories.
 - For RPM, match the `.fc44` or `.fc45` filename to your Fedora release.
 - Install a downloaded Snap with `sudo snap install --dangerous ./FILE.snap`.
 - On Windows, download and run the EXE installer for your architecture.
@@ -61,11 +62,11 @@ discover updates through the system's update tools. Automatic installation
 depends on system settings. The RPM repository targets Fedora 44 and 45.
 
 The Desktop packages workflow builds RPM, DEB, Snap and Windows installers for
-x86_64 and ARM64. Builds on `develop` produce test artifacts. An unreleased Cargo
-version pushed to `main` publishes to GitHub Releases and the signed Linux
-repositories. FlatPark uses the release DEBs. Snap Store and Microsoft Store
-credentials and the site update token must be configured before publication
-starts. The site receives the release version and direct Microsoft Store link.
+x86_64 and ARM64. Pushes produce test artifacts. To publish an unreleased
+version, run the workflow from `main` with the matching release tag and
+`publish_release` enabled. The workflow verifies the Snap candidate before
+promoting it to stable. FlatPark uses the release DEBs. Store credentials and
+the site update token must be configured before publication starts.
 
 Store publication requires the account credentials and listing details described
 in [packaging](packaging/README.md). Store review times vary.

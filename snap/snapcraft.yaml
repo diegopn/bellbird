@@ -37,6 +37,8 @@ apps:
     command: usr/bin/bellbird
     extensions: [gnome]
     plugs: [home, removable-media]
+    environment:
+      LD_LIBRARY_PATH: $SNAP/usr/lib/x86_64-linux-gnu:$SNAP/usr/lib/aarch64-linux-gnu:${SNAP_LIBRARY_PATH}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 parts:
   bellbird:
@@ -50,6 +52,8 @@ parts:
       - pkg-config
       - libgtk-4-dev
       - libadwaita-1-dev
+    stage-packages:
+      - libxml2
     override-pull: |
       craftctl default
       craftctl set version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"

@@ -6,10 +6,9 @@ RPM spec and Debian package use the same summary and description. The icon
 comes from `data/icons/hicolor/scalable/apps/`. Run
 `python3 scripts/check-store-metadata.py` after editing these files.
 
-The `develop` builds prepare packages and a FlatPark candidate as workflow
-artifacts. Pushes to `main` publish automatically when the Cargo version has
-not yet been released. Pushes with an already published version do not publish
-again.
+Pushes to `develop` and `main` build packages and a FlatPark candidate as
+workflow artifacts. Publication requires a manual Desktop packages run from
+`main` with the matching release tag and `publish_release` enabled.
 
 ## Linux updates
 
@@ -69,6 +68,8 @@ from the published version tag with `release_tag` set to that tag and
 `microsoft_only` enabled. This submits only to Microsoft Store. Set the
 repository variable `MSSTORE_PUBLISH_ENABLED` to `true` to include Microsoft
 submissions automatically in future releases.
+Release runs also retain the combined `Bellbird.msixupload` as the
+`bellbird-microsoft-store-<version>` artifact for manual submission in Partner Center.
 
 After the GitHub release, the workflow deploys signed Linux repositories,
 updates the site's version and download links through a pull request, notifies
@@ -96,10 +97,10 @@ The release workflow notifies FlatPark after publishing the matching Debian
 assets. To prepare the entry locally for inspection, download those exact files.
 
 ```sh
-gh release download v0.6.1 -R diegopn/bellbird --pattern 'Bellbird-0.6.1-*.deb' --dir /tmp/bellbird-debs
+gh release download v0.6.2 -R diegopn/bellbird --pattern 'Bellbird-0.6.2-*.deb' --dir /tmp/bellbird-debs
 python3 scripts/prepare-flatpark.py \
-  --amd64 /tmp/bellbird-debs/Bellbird-0.6.1-amd64.deb \
-  --arm64 /tmp/bellbird-debs/Bellbird-0.6.1-arm64.deb
+  --amd64 /tmp/bellbird-debs/Bellbird-0.6.2-amd64.deb \
+  --arm64 /tmp/bellbird-debs/Bellbird-0.6.2-arm64.deb
 ```
 
 The script requires Python 3.11 or newer, `ar` and, for zstd-compressed packages,
@@ -135,8 +136,8 @@ after authenticating:
 
 ```sh
 snapcraft register bellbird
-snapcraft upload Bellbird-0.6.1-amd64.snap --release=stable
-snapcraft upload Bellbird-0.6.1-arm64.snap --release=stable
+snapcraft upload Bellbird-0.6.2-amd64.snap --release=stable
+snapcraft upload Bellbird-0.6.2-arm64.snap --release=stable
 ```
 
 Review the Store listing in the publisher dashboard. Use `snapcraft
@@ -149,8 +150,10 @@ screenshots separately from the project manifest. The featured banner is
 ## Release checklist
 
 Update the Cargo version and matching AppStream and citation versions, then
-merge into `main`. Desktop packages builds and checks both architectures before
-creating the GitHub release and publishing to the configured destinations.
+merge into `main`. Run Desktop packages from `main` with `release_tag` set to
+the version tag and `publish_release` enabled. The workflow checks both
+architectures before creating the GitHub release and publishing to the configured
+destinations. Snap candidates are tested before promotion to stable.
 An ordinary `develop` push only creates test artifacts. When the Microsoft
 Store identity variables are present, the test MSIX packages use that identity.
 
